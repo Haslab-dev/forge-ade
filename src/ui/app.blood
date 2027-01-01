@@ -265,6 +265,64 @@ priv fn build_image_tris(img: forge_ade_blood.core.studio.DecodedImage, box_w: f
     out
 }
 
+/// Run-length merged GPU triangle mesh for `RasterCanvas` (alpha-aware).
+/// Contiguous horizontal identical RGBA pixels collapse to a single quad so
+/// 160x110 canvases render in a few hundred triangles instead of 35,000.
+priv fn build_raster_tris(c: forge_ade_blood.core.paint_layers.RasterCanvas, box_w: f32, box_h: f32) -> Vec<ui.engine.TriInst> {
+    let out: Vec<ui.engine.TriInst> = []
+    if c.width == 0 || c.height == 0 || c.pixels.len() < c.width * c.height * 4 {
+        return out
+    }
+    let cw = box_w / c.width.to_f32()
+    let ch = box_h / c.height.to_f32()
+    for y in 0..c.height {
+        let x: u64 = 0
+        while x < c.width {
+            let idx = (y * c.width + x) * 4
+            let a = c.pixels[idx + 3]
+            if a == 0u8 {
+                x += 1
+                continue
+            }
+            let r = c.pixels[idx]
+            let g = c.pixels[idx + 1]
+            let b = c.pixels[idx + 2]
+            let x_end = x + 1
+            while x_end < c.width {
+                let nidx = (y * c.width + x_end) * 4
+                if c.pixels[nidx] == r && c.pixels[nidx + 1] == g && c.pixels[nidx + 2] == b && c.pixels[nidx + 3] == a {
+                    x_end += 1
+                } else {
+                    break
+                }
+            }
+            let hex = (r.to_u32() << 16) | (g.to_u32() << 8) | b.to_u32()
+            let af = a.to_f32() / 255.0
+            let col = forge_ade_blood.core.theme.rgbaf(hex, af)
+            let x0 = x.to_f32() * cw
+            let y0 = y.to_f32() * ch
+            let x1 = x_end.to_f32() * cw + 0.15
+            let y1 = y0 + ch + 0.15
+            out.push(ui.engine.tri_inst(x0, y0, x1, y0, x1, y1, col, col, col, 1.0, ui.engine.NO_CLIP, 0u32))
+            out.push(ui.engine.tri_inst(x0, y0, x1, y1, x0, y1, col, col, col, 1.0, ui.engine.NO_CLIP, 0u32))
+            x = x_end
+        }
+    }
+    out
+}
+
+priv fn push_paint_undo(mut s: AppState) {
+    if s.paint_undo_stack.len() >= 16 {
+        let trimmed: Vec<Vec<u8>> = []
+        for i in 1..s.paint_undo_stack.len() {
+            trimmed.push(s.paint_undo_stack[i].clone())
+        }
+        s.paint_undo_stack = trimmed
+    }
+    s.paint_undo_stack.push(s.paint_raster.pixels.clone())
+    s.paint_redo_stack.clear()
+}
+
 priv fn toggle_string_in_vec(mut list: Vec<str>, item: str) {
     let found = false
     let next: Vec<str> = []
@@ -604,8 +662,11 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .ClearPaint => {
+            push_paint_undo(mut s)
             s.paint_marks.clear()
             s.paint_segments.clear()
+            s.paint_raster.clear(0x11151E, 0u8)
+            s.paint_tris.clear()
         }
         .SetBoardViewMode { view_mode } => s.board_view_mode = view_mode,
         .SetBoardSearch { value } => s.board_search = value,
@@ -944,6 +1005,7 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .ToggleGitPrCreate => s.git_pr_create_open = !s.git_pr_create_open,
         .SetGitPrTitleDraft { value } => s.git_pr_title_draft = value,
         .SetGitPrBodyDraft { value } => s.git_pr_body_draft = value,
+        .SetGitPrBaseDraft { value } => s.git_pr_base_draft = value,
         .ToggleGitPrDraftFlag => s.git_pr_draft_flag = !s.git_pr_draft_flag,
         .GitPrCreate => {
             if !s.git_pr_title_draft.trim().is_empty() {
@@ -952,14 +1014,47 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .GitPrInspect { num } => {
             s.git_pr_selected_num = num.clone()
-            s.git_pr_detail_text = "Loading PR #${num}..."
+            s.git_pr_detail_tab = "overview"
+            s.git_pr_detail_text = "Loading #${num}..."
+            s.git_pr_checks_text = ""
+            s.git_pr_diff_text = ""
             s.pending = .GitPrInspect { num }
+        }
+        .GitPrSetDetailTab { tab } => {
+            s.git_pr_detail_tab = tab.clone()
+            if !s.git_pr_selected_num.is_empty() && tab != "overview" {
+                if tab == "checks" && s.git_pr_checks_text.is_empty() {
+                    s.git_pr_checks_text = "Loading CI checks..."
+                    s.pending = .GitPrLoadTab { num: s.git_pr_selected_num.clone(), tab }
+                } else if tab == "files" && s.git_pr_diff_text.is_empty() {
+                    s.git_pr_diff_text = "Loading diff..."
+                    s.pending = .GitPrLoadTab { num: s.git_pr_selected_num.clone(), tab }
+                }
+            }
         }
         .GitPrCheckout { num } => s.pending = .GitPrCheckout { num },
         .GitPrMerge { num, method } => s.pending = .GitPrMerge { num, method },
         .GitPrCloseDetail => {
             s.git_pr_selected_num = ""
+            s.git_pr_detail_tab = "overview"
             s.git_pr_detail_text = ""
+            s.git_pr_checks_text = ""
+            s.git_pr_diff_text = ""
+        }
+        .SetGitNewTagDraft { value } => s.git_new_tag_draft = value,
+        .GitCreateTag => {
+            let tn = s.git_new_tag_draft.trim()
+            if !tn.is_empty() {
+                s.pending = .GitCreateTag { name: tn }
+            }
+        }
+        .GitDeleteTag { name } => s.pending = .GitDeleteTag { name },
+        .GitLoadReflog => s.pending = .GitLoadReflog,
+        .GitArmHardReset { target } => s.git_confirm_hard_reset = target,
+        .GitCancelHardReset => s.git_confirm_hard_reset = "",
+        .GitResetMode { mode, target } => {
+            s.git_confirm_hard_reset = ""
+            s.pending = .GitResetMode { mode, target }
         }
         .SetGitNewWtPath { value } => s.git_new_wt_path = value,
         .SetGitNewWtBranch { value } => s.git_new_wt_branch = value,
@@ -1033,6 +1128,7 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .ImportSshConfig => s.pending = .ImportSshConfig,
         .PickSshKeyFile => s.pending = .PickSshKeyFile,
         .StudioExportPaintSvg => s.pending = .StudioExportPaintSvg,
+        .StudioExportPaintPpm => s.pending = .StudioExportPaintPpm,
         .GitCommitAmend => s.pending = .GitCommitAmend,
         .GitStashPush => s.pending = .GitStashPush,
         .GitStashPop => s.pending = .GitStashPop,
@@ -3606,6 +3702,23 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .StudioToggleFilmstrip => s.studio_show_filmstrip = !s.studio_show_filmstrip,
         .StudioToggleMat => s.studio_light_mat = !s.studio_light_mat,
         .StudioTogglePinMode => s.studio_pin_mode = !s.studio_pin_mode,
+        .StudioSetPinDraft { value } => s.studio_pin_draft = value,
+        .StudioAddPin => {
+            let note = s.studio_pin_draft.trim()
+            if !note.is_empty() {
+                s.studio_pins.push(note)
+                s.studio_pin_draft = ""
+            }
+        }
+        .StudioRemovePin { index } => {
+            if index < s.studio_pins.len() {
+                let next_p: Vec<str> = []
+                for pi in 0..s.studio_pins.len() {
+                    if pi != index { next_p.push(s.studio_pins[pi].clone()) }
+                }
+                s.studio_pins = next_p
+            }
+        }
         .StudioTogglePresent => s.studio_present_mode = !s.studio_present_mode,
         .StudioCycleAspect => {
             s.studio_aspect = if s.studio_aspect == "Responsive" {
@@ -3681,6 +3794,14 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .PaintSetEraser { enabled } => s.paint_eraser_mode = enabled,
         .PaintToggleSymmetry => s.paint_symmetry_x = !s.paint_symmetry_x,
         .PaintUndo => {
+            if !s.paint_undo_stack.is_empty() {
+                let last_i = s.paint_undo_stack.len() - 1
+                let prev_px = s.paint_undo_stack[last_i].clone()
+                let _ = try s.paint_undo_stack.pop()
+                s.paint_redo_stack.push(s.paint_raster.pixels.clone())
+                s.paint_raster.pixels = prev_px
+                s.paint_tris = build_raster_tris(s.paint_raster, 640.0, 440.0)
+            }
             if !s.paint_segments.is_empty() {
                 let last_sid = s.paint_segments[s.paint_segments.len() - 1].stroke_id
                 while !s.paint_segments.is_empty() && s.paint_segments[s.paint_segments.len() - 1].stroke_id == last_sid {
@@ -3688,6 +3809,17 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 }
             }
         }
+        .PaintRedo => {
+            if !s.paint_redo_stack.is_empty() {
+                let last_i = s.paint_redo_stack.len() - 1
+                let next_px = s.paint_redo_stack[last_i].clone()
+                let _ = try s.paint_redo_stack.pop()
+                s.paint_undo_stack.push(s.paint_raster.pixels.clone())
+                s.paint_raster.pixels = next_px
+                s.paint_tris = build_raster_tris(s.paint_raster, 640.0, 440.0)
+            }
+        }
+        .PaintToggleChecker => s.paint_checker = !s.paint_checker,
         .PaintPointerDown { x, y } => {
             let act_idx: u64 = 0
             let is_locked = false
@@ -3703,41 +3835,49 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.toast_tone = .Warning
                 return
             }
+            let rx_f = (x / 640.0) * s.paint_raster.width.to_f32()
+            let ry_f = (y / 440.0) * s.paint_raster.height.to_f32()
+            let rx = if rx_f < 0.0 { 0u64 } else if rx_f >= s.paint_raster.width.to_f32() { s.paint_raster.width - 1 } else { rx_f.to_u64() }
+            let ry = if ry_f < 0.0 { 0u64 } else if ry_f >= s.paint_raster.height.to_f32() { s.paint_raster.height - 1 } else { ry_f.to_u64() }
             if s.paint_tool == "eyedropper" {
-                let best_d: f32 = 24.0 * 24.0
-                for si in 0..s.paint_segments.len() {
-                    let sg = s.paint_segments[si]
-                    if sg.is_eraser { continue }
-                    let dx = sg.x0 - x
-                    let dy = sg.y0 - y
-                    let d2 = dx * dx + dy * dy
-                    if d2 <= best_d {
-                        best_d = d2
-                        s.paint_color_hex = sg.color_hex
-                    }
+                let (rgb, a) = s.paint_raster.sample_pixel(rx, ry)
+                if a > 0u8 {
+                    s.paint_color_hex = rgb
+                    s.toast_message = "Picked ${forge_ade_blood.ui.kit.hex_css(rgb)}"
+                    s.toast_tone = .Info
+                } else {
+                    s.toast_message = "Sampled transparent pixel"
+                    s.toast_tone = .Info
                 }
                 s.paint_tool = "brush"
                 return
             }
+            push_paint_undo(mut s)
             if s.paint_tool == "fill" {
-                s.paint_stroke_seq += 1
-                let fy: f32 = 16.0
-                while fy <= 440.0 {
-                    s.paint_segments.push(PaintSegment { x0: 0.0, y0: fy, x1: 640.0, y1: fy, color_hex: s.paint_color_hex, radius: 34.0, layer_idx: act_idx, stroke_id: s.paint_stroke_seq, is_eraser: false })
-                    fy += 32.0
-                }
+                let filled = s.paint_raster.flood_fill(rx, ry, s.paint_color_hex, 255u8)
+                s.paint_tris = build_raster_tris(s.paint_raster, 640.0, 440.0)
+                s.toast_message = "Filled ${filled} px"
+                s.toast_tone = .Info
                 return
             }
             s.paint_pointer_down = true
             s.paint_stroke_seq += 1
             s.paint_last_x = x
             s.paint_last_y = y
-            let rad = if s.paint_tool == "airbrush" { s.paint_brush_px * 2.2 } else { s.paint_brush_px }
-            let col = if s.paint_eraser_mode { 0x11151E } else { s.paint_color_hex }
-            s.paint_segments.push(PaintSegment { x0: x, y0: y, x1: x + 0.8, y1: y + 0.8, color_hex: col, radius: rad, layer_idx: act_idx, stroke_id: s.paint_stroke_seq, is_eraser: s.paint_eraser_mode })
+            let eff_tool = if s.paint_eraser_mode || s.paint_tool == "eraser" { "eraser" } else if s.paint_tool == "airbrush" { "airbrush" } else { "brush" }
+            let r_rad: i64 = if s.paint_brush_px <= 3.0 { 1 } else { (s.paint_brush_px / 4.0 + 0.5).to_i64() }
+            s.paint_raster.draw_line(rx.to_i64(), ry.to_i64(), rx.to_i64(), ry.to_i64(), r_rad, s.paint_color_hex, eff_tool)
+            if s.paint_symmetry_x {
+                let mx_i = (s.paint_raster.width.to_i64() - 1) - rx.to_i64()
+                s.paint_raster.draw_line(mx_i, ry.to_i64(), mx_i, ry.to_i64(), r_rad, s.paint_color_hex, eff_tool)
+            }
+            s.paint_tris = build_raster_tris(s.paint_raster, 640.0, 440.0)
+            let rad = if eff_tool == "airbrush" { s.paint_brush_px * 2.0 } else { s.paint_brush_px }
+            let col = if eff_tool == "eraser" { 0x11151E } else { s.paint_color_hex }
+            s.paint_segments.push(PaintSegment { x0: x, y0: y, x1: x + 0.8, y1: y + 0.8, color_hex: col, radius: rad, layer_idx: act_idx, stroke_id: s.paint_stroke_seq, is_eraser: eff_tool == "eraser" })
             if s.paint_symmetry_x {
                 let mx = 640.0 - x
-                s.paint_segments.push(PaintSegment { x0: mx, y0: y, x1: mx - 0.8, y1: y + 0.8, color_hex: col, radius: rad, layer_idx: act_idx, stroke_id: s.paint_stroke_seq, is_eraser: s.paint_eraser_mode })
+                s.paint_segments.push(PaintSegment { x0: mx, y0: y, x1: mx - 0.8, y1: y + 0.8, color_hex: col, radius: rad, layer_idx: act_idx, stroke_id: s.paint_stroke_seq, is_eraser: eff_tool == "eraser" })
             }
         }
         .PaintPointerMove { x, y } => {
@@ -3752,11 +3892,23 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                     }
                 }
                 if is_locked { return }
-                let rad = if s.paint_tool == "airbrush" { s.paint_brush_px * 2.2 } else { s.paint_brush_px }
-                let col = if s.paint_eraser_mode { 0x11151E } else { s.paint_color_hex }
-                s.paint_segments.push(PaintSegment { x0: s.paint_last_x, y0: s.paint_last_y, x1: x, y1: y, color_hex: col, radius: rad, layer_idx: act_idx, stroke_id: s.paint_stroke_seq, is_eraser: s.paint_eraser_mode })
+                let eff_tool = if s.paint_eraser_mode || s.paint_tool == "eraser" { "eraser" } else if s.paint_tool == "airbrush" { "airbrush" } else { "brush" }
+                let r_rad: i64 = if s.paint_brush_px <= 3.0 { 1 } else { (s.paint_brush_px / 4.0 + 0.5).to_i64() }
+                let x0i = ((s.paint_last_x / 640.0) * s.paint_raster.width.to_f32()).to_i64()
+                let y0i = ((s.paint_last_y / 440.0) * s.paint_raster.height.to_f32()).to_i64()
+                let x1i = ((x / 640.0) * s.paint_raster.width.to_f32()).to_i64()
+                let y1i = ((y / 440.0) * s.paint_raster.height.to_f32()).to_i64()
+                s.paint_raster.draw_line(x0i, y0i, x1i, y1i, r_rad, s.paint_color_hex, eff_tool)
                 if s.paint_symmetry_x {
-                    s.paint_segments.push(PaintSegment { x0: 640.0 - s.paint_last_x, y0: s.paint_last_y, x1: 640.0 - x, y1: y, color_hex: col, radius: rad, layer_idx: act_idx, stroke_id: s.paint_stroke_seq, is_eraser: s.paint_eraser_mode })
+                    let mw = s.paint_raster.width.to_i64() - 1
+                    s.paint_raster.draw_line(mw - x0i, y0i, mw - x1i, y1i, r_rad, s.paint_color_hex, eff_tool)
+                }
+                s.paint_tris = build_raster_tris(s.paint_raster, 640.0, 440.0)
+                let rad = if eff_tool == "airbrush" { s.paint_brush_px * 2.0 } else { s.paint_brush_px }
+                let col = if eff_tool == "eraser" { 0x11151E } else { s.paint_color_hex }
+                s.paint_segments.push(PaintSegment { x0: s.paint_last_x, y0: s.paint_last_y, x1: x, y1: y, color_hex: col, radius: rad, layer_idx: act_idx, stroke_id: s.paint_stroke_seq, is_eraser: eff_tool == "eraser" })
+                if s.paint_symmetry_x {
+                    s.paint_segments.push(PaintSegment { x0: 640.0 - s.paint_last_x, y0: s.paint_last_y, x1: 640.0 - x, y1: y, color_hex: col, radius: rad, layer_idx: act_idx, stroke_id: s.paint_stroke_seq, is_eraser: eff_tool == "eraser" })
                 }
                 s.paint_last_x = x
                 s.paint_last_y = y
@@ -6597,24 +6749,56 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             s.git_prs_lines = s.eng.git.list_prs(s.eng.workspace_root, state)
         }
         .GitPrCreate => {
-            match s.eng.git.pr_create(s.eng.workspace_root, s.git_pr_title_draft, s.git_pr_body_draft, s.git_pr_draft_flag) {
+            match s.eng.git.pr_create(s.eng.workspace_root, s.git_pr_title_draft, s.git_pr_body_draft, s.git_pr_draft_flag, s.git_pr_base_draft) {
                 .Ok(url) => {
                     s.git_pr_create_open = false
                     s.git_pr_title_draft = ""
                     s.git_pr_body_draft = ""
+                    s.git_pr_base_draft = ""
                     s.git_pr_draft_flag = false
                     s.git_prs_lines = s.eng.git.list_prs(s.eng.workspace_root, s.git_pr_filter)
-                    s.toast_message = if url.is_empty() { "Created pull request" } else { "Created PR: ${url}" }
+                    s.toast_message = if url.is_empty() { "Created pull/merge request" } else { "Created: ${url}" }
                     s.toast_tone = .Success
                 }
                 .Err(e) => {
-                    s.toast_message = "PR create failed: $e"
+                    s.toast_message = "PR/MR create failed: $e"
                     s.toast_tone = .Danger
                 }
             }
         }
         .GitPrInspect { num } => {
             s.git_pr_detail_text = s.eng.git.pr_view_detail(s.eng.workspace_root, num)
+        }
+        .GitPrLoadTab { num, tab } => {
+            if tab == "checks" {
+                s.git_pr_checks_text = s.eng.git.pr_checks(s.eng.workspace_root, num)
+            } else if tab == "files" {
+                s.git_pr_diff_text = s.eng.git.pr_diff(s.eng.workspace_root, num)
+            }
+        }
+        .GitCreateTag { name } => {
+            let msg = s.eng.git.tag_create(s.eng.workspace_root, name)
+            s.git_new_tag_draft = ""
+            s.git_tags = s.eng.git.tags(s.eng.workspace_root)
+            s.toast_message = msg.clone()
+            s.toast_tone = if msg.contains("failed") { .Danger } else { .Success }
+        }
+        .GitDeleteTag { name } => {
+            let msg = s.eng.git.tag_delete(s.eng.workspace_root, name)
+            s.git_tags = s.eng.git.tags(s.eng.workspace_root)
+            s.toast_message = msg.clone()
+            s.toast_tone = if msg.contains("failed") { .Danger } else { .Success }
+        }
+        .GitLoadReflog => {
+            s.git_reflog_lines = s.eng.git.reflog(s.eng.workspace_root, 40)
+        }
+        .GitResetMode { mode, target } => {
+            let msg = s.eng.git.reset_mode(s.eng.workspace_root, mode, target)
+            s.eng.refresh_git()
+            s.commits = s.eng.git.recent_commits(s.eng.workspace_root, 40)
+            s.git_reflog_lines = s.eng.git.reflog(s.eng.workspace_root, 40)
+            s.toast_message = msg.clone()
+            s.toast_tone = if msg.contains("failed") { .Danger } else { .Success }
         }
         .GitPrCheckout { num } => {
             let msg = s.eng.git.pr_checkout(s.eng.workspace_root, num)
@@ -6760,6 +6944,24 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                 s.ssh_draft_key = picked
                 s.ssh_draft_auth = "key_file"
                 s.ssh_key_missing = false
+            }
+        }
+        .StudioExportPaintPpm => {
+            let out_path = forge_ade_blood.core.wkwebview.save_panel("Export Paint Canvas as PPM", "forge-paint.ppm")
+            if !out_path.trim().is_empty() {
+                let ppm = s.paint_raster.encode_ppm(0x11151E)
+                let ok_w = true
+                std.sys.write_text(out_path.trim(), ppm) catch {
+                    e => {
+                        ok_w = false
+                        s.toast_message = "Export failed: $e"
+                        s.toast_tone = .Danger
+                    }
+                }
+                if ok_w {
+                    s.toast_message = "Exported raster PPM to ${out_path.trim()}"
+                    s.toast_tone = .Success
+                }
             }
         }
         .StudioExportPaintSvg => {
@@ -8411,13 +8613,17 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
             if changed {
                 r.invalidate_all()
             }
-            if app_state.mode == .Studio && app_state.studio_tab == .Canvas && app_state.studio_motion_playing {
-                let dur_s = if app_state.studio_selected_idx < app_state.eng.studio.assets.len() && app_state.eng.studio.assets[app_state.studio_selected_idx].duration_sec > 0.0 {
-                    app_state.eng.studio.assets[app_state.studio_selected_idx].duration_sec
-                } else { 15.0 }
-                let nxt_t = app_state.studio_motion_time_sec + 1.0
-                app_state.studio_motion_time_sec = if nxt_t > dur_s { 0.0 } else { nxt_t }
-                r.invalidate_all()
+            if app_state.mode == .Studio && app_state.studio_tab == .Canvas && app_state.studio_motion_playing && app_state.studio_selected_idx < app_state.eng.studio.assets.len() {
+                let mk_low = forge_ade_blood.rakit.permission.to_lower_ascii(app_state.eng.studio.assets[app_state.studio_selected_idx].kind)
+                if mk_low == "motion" {
+                    let dur_s = if app_state.eng.studio.assets[app_state.studio_selected_idx].duration_sec > 0.0 {
+                        app_state.eng.studio.assets[app_state.studio_selected_idx].duration_sec
+                    } else { 15.0 }
+                    let nxt_t = app_state.studio_motion_time_sec + 1.0
+                    app_state.studio_motion_time_sec = if nxt_t > dur_s { 0.0 } else { nxt_t }
+                    app_state.studio_pending_js = "window.forgeStudio && window.forgeStudio.seek(${app_state.studio_motion_time_sec});"
+                    r.invalidate_all()
+                }
             }
             if forge_ade_blood.core.wkwebview.audio_poll_finished() && !app_state.music_tracks.is_empty() {
                 match forge_ade_blood.core.music.pick_next_track_idx(app_state.music_current_idx, app_state.music_tracks.len(), app_state.music_shuffle, app_state.music_repeat_mode, now_watch_ns, true) {

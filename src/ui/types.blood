@@ -345,8 +345,13 @@ pub enum PendingAction {
     GitLoadPrs { state: str }
     GitPrCreate
     GitPrInspect { num: str }
+    GitPrLoadTab { num: str, tab: str }
     GitPrCheckout { num: str }
     GitPrMerge { num: str, method: str }
+    GitCreateTag { name: str }
+    GitDeleteTag { name: str }
+    GitLoadReflog
+    GitResetMode { mode: str, target: str }
     GitWorktreeAdd { path: str, branch: str }
     GitWorktreePrune
     GitMergeBranch { branch: str }
@@ -364,6 +369,7 @@ pub enum PendingAction {
     ImportSshConfig
     PickSshKeyFile
     StudioExportPaintSvg
+    StudioExportPaintPpm
     SshTestProfile
     SshDisconnectWs
     SshRefreshRemoteFiles
@@ -496,12 +502,21 @@ pub enum Msg {
     ToggleGitPrCreate
     SetGitPrTitleDraft { value: str }
     SetGitPrBodyDraft { value: str }
+    SetGitPrBaseDraft { value: str }
     ToggleGitPrDraftFlag
     GitPrCreate
     GitPrInspect { num: str }
+    GitPrSetDetailTab { tab: str }
     GitPrCheckout { num: str }
     GitPrMerge { num: str, method: str }
     GitPrCloseDetail
+    SetGitNewTagDraft { value: str }
+    GitCreateTag
+    GitDeleteTag { name: str }
+    GitLoadReflog
+    GitResetMode { mode: str, target: str }
+    GitArmHardReset { target: str }
+    GitCancelHardReset
     SetGitNewWtPath { value: str }
     SetGitNewWtBranch { value: str }
     GitAddWorktree
@@ -523,6 +538,7 @@ pub enum Msg {
     ImportSshConfig
     PickSshKeyFile
     StudioExportPaintSvg
+    StudioExportPaintPpm
     GitCommitAmend
     GitStashPush
     GitStashPop
@@ -806,6 +822,9 @@ pub enum Msg {
     StudioToggleFilmstrip
     StudioToggleMat
     StudioTogglePinMode
+    StudioSetPinDraft { value: str }
+    StudioAddPin
+    StudioRemovePin { index: u64 }
     StudioTogglePresent
     StudioCycleAspect
     StudioSlideStep { delta: i32 }
@@ -822,6 +841,8 @@ pub enum Msg {
     PaintSetEraser { enabled: bool }
     PaintToggleSymmetry
     PaintUndo
+    PaintRedo
+    PaintToggleChecker
     PaintPointerDown { x: f32, y: f32 }
     PaintPointerMove { x: f32, y: f32 }
     PaintPointerUp
@@ -1181,9 +1202,16 @@ pub struct AppState {
     git_pr_create_open: bool = false
     git_pr_title_draft: str = ""
     git_pr_body_draft: str = ""
+    git_pr_base_draft: str = ""
     git_pr_draft_flag: bool = false
     git_pr_selected_num: str = ""
+    git_pr_detail_tab: str = "overview"
     git_pr_detail_text: str = ""
+    git_pr_checks_text: str = ""
+    git_pr_diff_text: str = ""
+    git_new_tag_draft: str = ""
+    git_reflog_lines: Vec<str> = []
+    git_confirm_hard_reset: str = ""
     git_new_wt_path: str = ""
     git_new_wt_branch: str = ""
     drawer_file_diff_mode: bool = false
@@ -1461,6 +1489,7 @@ pub struct AppState {
     studio_show_filmstrip: bool = true
     studio_light_mat: bool = false
     studio_pin_mode: bool = false
+    studio_pin_draft: str = ""
     studio_pins: Vec<str> = []
     studio_present_mode: bool = false
     studio_aspect: str = "Responsive"
@@ -1479,6 +1508,11 @@ pub struct AppState {
     paint_last_y: f32 = 0.0
     paint_stroke_seq: u64 = 0
     paint_segments: Vec<PaintSegment> = []
+    paint_raster: forge_ade_blood.core.paint_layers.RasterCanvas = forge_ade_blood.core.paint_layers.RasterCanvas.new(160, 110, 0x11151E, 0u8)
+    paint_tris: Vec<ui.engine.TriInst> = []
+    paint_checker: bool = true
+    paint_undo_stack: Vec<Vec<u8>> = []
+    paint_redo_stack: Vec<Vec<u8>> = []
     paint_layers: forge_ade_blood.core.paint_layers.PaintLayerStack = forge_ade_blood.core.paint_layers.PaintLayerStack.new()
     // Phase 4: Editor Pane Parity (unlimited lines, cursor, sticky scope, split pane, find/replace, inline AI diff)
     editor_cursor_line: u64 = 0

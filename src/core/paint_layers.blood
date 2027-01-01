@@ -253,3 +253,86 @@ pub fn RasterCanvas.flood_fill(mut c: RasterCanvas, sx: u64, sy: u64, rgb: u32, 
     }
     filled
 }
+
+/// Fill canvas with a solid RGB + alpha value.
+pub fn RasterCanvas.clear(mut c: RasterCanvas, rgb: u32 = 0x11151E, alpha: u8 = 255u8) {
+    let r = ((rgb >> 16) & 0xFF).to_u8()
+    let g = ((rgb >> 8) & 0xFF).to_u8()
+    let b = (rgb & 0xFF).to_u8()
+    let i: u64 = 0
+    let n = c.pixels.len()
+    while i + 3 < n {
+        c.pixels[i] = r
+        c.pixels[i + 1] = g
+        c.pixels[i + 2] = b
+        c.pixels[i + 3] = alpha
+        i += 4
+    }
+}
+
+/// Paint a solid opaque disc centered at `(cx, cy)` with radius `radius`.
+pub fn RasterCanvas.draw_disc(mut c: RasterCanvas, cx: i64, cy: i64, radius: i64, rgb: u32, alpha: f32 = 1.0) {
+    let rad = if radius < 1 { 1 } else { radius }
+    let r2 = rad * rad
+    let cr = ((rgb >> 16) & 0xFF).to_u8()
+    let cg = ((rgb >> 8) & 0xFF).to_u8()
+    let cb = (rgb & 0xFF).to_u8()
+    let y0 = if cy - rad < 0 { 0 } else { cy - rad }
+    let y1 = if cy + rad >= c.height.to_i64() { c.height.to_i64() - 1 } else { cy + rad }
+    let x0 = if cx - rad < 0 { 0 } else { cx - rad }
+    let x1 = if cx + rad >= c.width.to_i64() { c.width.to_i64() - 1 } else { cx + rad }
+    let y = y0
+    while y <= y1 {
+        let x = x0
+        while x <= x1 {
+            let dx = x - cx
+            let dy = y - cy
+            if dx * dx + dy * dy <= r2 {
+                blend_pixel(mut c, x.to_u64(), y.to_u64(), cr, cg, cb, alpha)
+            }
+            x += 1
+        }
+        y += 1
+    }
+}
+
+/// Interpolate a smooth brush/eraser/airbrush stroke from `(x0, y0)` to `(x1, y1)`.
+pub fn RasterCanvas.draw_line(mut c: RasterCanvas, x0: i64, y0: i64, x1: i64, y1: i64, radius: i64, rgb: u32, tool: str) {
+    let dx = if x1 >= x0 { x1 - x0 } else { x0 - x1 }
+    let dy = if y1 >= y0 { y1 - y0 } else { y0 - y1 }
+    let steps = if dx > dy { dx } else { dy }
+    let n = if steps < 1 { 1 } else { steps }
+    for i in 0..(n + 1) {
+        let t = i.to_f32() / n.to_f32()
+        let px = (x0.to_f32() + (x1 - x0).to_f32() * t + 0.5).to_i64()
+        let py = (y0.to_f32() + (y1 - y0).to_f32() * t + 0.5).to_i64()
+        if tool == "eraser" {
+            c.erase_disc(px, py, radius)
+        } else if tool == "airbrush" {
+            c.airbrush_dab(px, py, radius * 2, rgb, 0.22)
+        } else {
+            c.draw_disc(px, py, radius, rgb, 1.0)
+        }
+    }
+}
+
+/// Export raster canvas as lossless ASCII PPM (`P3`) composited over `bg_rgb`.
+pub fn RasterCanvas.encode_ppm(c: RasterCanvas, bg_rgb: u32 = 0x11151E) -> str {
+    let br = ((bg_rgb >> 16) & 0xFF).to_f32()
+    let bg = ((bg_rgb >> 8) & 0xFF).to_f32()
+    let bb = (bg_rgb & 0xFF).to_f32()
+    let out = "P3\n${c.width} ${c.height}\n255\n"
+    for y in 0..c.height {
+        let row = ""
+        for x in 0..c.width {
+            let idx = (y * c.width + x) * 4
+            let a = c.pixels[idx + 3].to_f32() / 255.0
+            let rr = (c.pixels[idx].to_f32() * a + br * (1.0 - a)).to_u8()
+            let gg = (c.pixels[idx + 1].to_f32() * a + bg * (1.0 - a)).to_u8()
+            let bl = (c.pixels[idx + 2].to_f32() * a + bb * (1.0 - a)).to_u8()
+            row.push("${rr} ${gg} ${bl} ")
+        }
+        out.push("${row}\n")
+    }
+    out
+}

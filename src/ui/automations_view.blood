@@ -13,11 +13,19 @@ priv fn draw_automation_step_flow(
     kt: forge_ade_blood.ui.kit.KitTheme,
     pal: forge_ade_blood.core.theme.ColorPalette,
 ) {
-    let trig_sub = if cron_expr.trim().is_empty() { "Manual trigger" } else { "Cron: ${cron_expr.trim()}" }
+    let raw_cr = cron_expr.trim()
+    let trig_sub = if raw_cr.is_empty() {
+        "Manual trigger"
+    } else if raw_cr.contains("T") && (raw_cr.contains("+") || raw_cr.ends_with("Z")) {
+        let short_ts = raw_cr.replace("T", " ")
+        "At: ${forge_ade_blood.core.fsutil.clip_utf8(short_ts, 16)}"
+    } else {
+        "Cron: ${raw_cr}"
+    }
     let prompt_sub = if prompt.trim().is_empty() {
         "Run workspace prompt"
     } else {
-        forge_ade_blood.core.fsutil.clip_ellipsis(prompt.trim(), 34)
+        forge_ade_blood.core.fsutil.clip_ellipsis(prompt.trim(), 88)
     }
     let is_err = last_status == "error" || last_status == "failed"
     let is_ok = last_status == "success" || last_status == "completed" || last_status == "active" || last_status == "scheduled"

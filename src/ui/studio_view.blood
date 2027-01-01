@@ -329,11 +329,18 @@ pub fn draw_studio_surface(
                             chip_btn(mut v, "br-l", "16", "", s.paint_brush_px > 10.0 && s.paint_brush_px <= 20.0, pal, Msg.SetPaintBrush { px: 16.0 })
                             chip_btn(mut v, "br-xl", "28", "", s.paint_brush_px > 20.0, pal, Msg.SetPaintBrush { px: 28.0 })
                         }
-                        v.row("spt-act", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-                            chip_btn(mut v, "sp-undo", "Undo", "", false, pal, Msg.PaintUndo)
+                        v.row("spt-act", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                            chip_btn(mut v, "sp-undo", "Undo", "", !s.paint_undo_stack.is_empty(), pal, Msg.PaintUndo)
+                            chip_btn(mut v, "sp-redo", "Redo", "", !s.paint_redo_stack.is_empty(), pal, Msg.PaintRedo)
                             chip_btn(mut v, "sp-clr", "Clear", "", false, pal, Msg.ClearPaint)
                         }
-                        chip_tabler_btn(s, mut v, "sp-ex-svg", "Export SVG", "Download", false, pal, Msg.StudioExportPaintSvg)
+                        v.row("spt-act2", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                            chip_btn(mut v, "sp-chk", if s.paint_checker { "Alpha Grid" } else { "Solid BG" }, "", s.paint_checker, pal, Msg.PaintToggleChecker)
+                        }
+                        v.row("spt-exp", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                            chip_tabler_btn(s, mut v, "sp-ex-svg", "SVG", "Download", false, pal, Msg.StudioExportPaintSvg)
+                            chip_tabler_btn(s, mut v, "sp-ex-ppm", "PPM", "Download", false, pal, Msg.StudioExportPaintPpm)
+                        }
                     }
                     v.rect("sp-sep", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: st_sep })
                     // Center Interactive Mouse Painting Canvas (drag directly on canvas!)
@@ -361,22 +368,26 @@ pub fn draw_studio_surface(
                                     _ => .Pass,
                                 }
                             }
+                            if !s.paint_tris.is_empty() {
+                                v.tris(s.paint_tris)
+                            }
                             v.canvas_static("paint-cv", ui.Size { w: 640.0, h: 440.0 }) { mut c =>
-                                // Subtle grid guides
-                                let st_g = ui.canvas.StrokeStyle { width: 1.0, ink: forge_ade_blood.core.theme.rgbaf(0xFFFFFF, 0.05) }
-                                c.line(ui.canvas.Pt.new(0.0, 220.0), ui.canvas.Pt.new(640.0, 220.0), st_g)
-                                c.line(ui.canvas.Pt.new(320.0, 0.0), ui.canvas.Pt.new(320.0, 440.0), st_g)
-                                // Render visible layers bottom-to-top honoring per-layer opacity & order
-                                for l_i in 0..s.paint_layers.layers.len() {
-                                    let lyr_r = s.paint_layers.layers[l_i]
-                                    if !lyr_r.visible || lyr_r.opacity <= 0.0 { continue }
-                                    for si in 0..s.paint_segments.len() {
-                                        let seg = s.paint_segments[si]
-                                        if seg.layer_idx != l_i { continue }
-                                        let draw_col = if seg.is_eraser { 0x11151E } else { seg.color_hex }
-                                        let st = ui.canvas.StrokeStyle { width: seg.radius, ink: forge_ade_blood.core.theme.rgbaf(draw_col, lyr_r.opacity) }
-                                        c.line(ui.canvas.Pt.new(seg.x0, seg.y0), ui.canvas.Pt.new(seg.x1, seg.y1), st)
+                                if s.paint_checker {
+                                    let st_ck = ui.canvas.StrokeStyle { width: 1.0, ink: forge_ade_blood.core.theme.rgbaf(0xFFFFFF, 0.04) }
+                                    let gx: f32 = 32.0
+                                    while gx < 640.0 {
+                                        c.line(ui.canvas.Pt.new(gx, 0.0), ui.canvas.Pt.new(gx, 440.0), st_ck)
+                                        gx += 32.0
                                     }
+                                    let gy: f32 = 32.0
+                                    while gy < 440.0 {
+                                        c.line(ui.canvas.Pt.new(0.0, gy), ui.canvas.Pt.new(640.0, gy), st_ck)
+                                        gy += 32.0
+                                    }
+                                }
+                                let st_g = ui.canvas.StrokeStyle { width: 1.0, ink: forge_ade_blood.core.theme.rgbaf(0x38BDF8, 0.14) }
+                                if s.paint_symmetry_x {
+                                    c.line(ui.canvas.Pt.new(320.0, 0.0), ui.canvas.Pt.new(320.0, 440.0), st_g)
                                 }
                                 // Legacy marks compatibility
                                 for i in 0..s.paint_marks.len() {
@@ -485,6 +496,20 @@ pub fn draw_studio_surface(
                             v.row("sl-ctx", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
                                 v.text("sl-ctxl", "Target: Active Canvas", st_muted)
                                 chip_btn(mut v, "sl-pin", "Pins (${s.studio_pins.len()})", "", s.studio_pin_mode, pal, Msg.StudioTogglePinMode)
+                            }
+                            if s.studio_pin_mode {
+                                v.col("sl-pins-panel", ui.Box { w: .Fill, gap: 4.0, style: st_card }) { mut v =>
+                                    v.row("sl-pin-add", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
+                                        forge_ade_blood.ui.kit.field_input(mut v, "sl-pin-in", "Add @pin note (e.g. enlarge hero title)...", s.studio_pin_draft, 26.0, s.kit_theme().font(11.5, .Regular), false, s.kit_theme(), { move val => Msg.StudioSetPinDraft { value: val } })
+                                        primary_btn_state(mut v, "sl-pin-go", "Pin", "", !s.studio_pin_draft.trim().is_empty(), pal, Msg.StudioAddPin)
+                                    }
+                                    for pni in 0..s.studio_pins.len() {
+                                        v.row("sl-pn-$pni", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                            v.text("sl-pnt-$pni", "@pin#${pni + 1} · ${s.studio_pins[pni]}", st_muted)
+                                            hdr_tabler_btn(s, mut v, "sl-pnx-$pni", "X", false, pal, Msg.StudioRemovePin { index: pni })
+                                        }
+                                    }
+                                }
                             }
                             // Full Streaming Studio Chat Transcript (`studio_chat.go`)
                             let st_slc_sc = v.style(ui.Style { clip_children: true, overscroll: .Stretch })

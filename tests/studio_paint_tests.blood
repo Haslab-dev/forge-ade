@@ -29,4 +29,11 @@ test "RasterCanvas flood fill is bounded, eyedropper reads pixels, eraser zeroes
     let (ab_c, ab_a) = cv.sample_pixel(12, 12)
     assert ab_a == 255u8
     assert ab_c != 0x102030
+
+    cv.clear(0x000000, 0u8)
+    cv.draw_line(1, 1, 5, 1, 1, 0x38BDF8, "brush")
+    let (lc, la) = cv.sample_pixel(3, 1)
+    assert lc == 0x38BDF8 && la == 255u8
+    let ppm = cv.encode_ppm(0x11151E)
+    assert ppm.starts_with("P3\n16 16\n255\n")
 }

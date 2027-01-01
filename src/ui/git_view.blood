@@ -465,7 +465,7 @@ pub fn draw_git_surface(
                                     transition: ui.Transition.Curve(motion.Spring { duration: 0.12, bounce: 0.0 }),
                                 })
                                 let gw: f32 = (gr.lane_count.to_f32() * 10.0) + 12.0
-                                let graph_w: f32 = if gw < 26.0 { 26.0 } else if gw > 66.0 { 66.0 } else { gw }
+                                let graph_w: f32 = if gw < 26.0 { 26.0 } else if gw > 108.0 { 108.0 } else { gw }
                                 v.row("gh-${c.short_hash}", ui.Box { w: .Fill, h: .Fixed { pt: 46.0 }, gap: 6.0, align: .Center, style: st_row }) { mut v =>
                                     v.on_click(Msg.SelectGitCommit { hash: c.hash.clone() })
                                     // True continuous parent-SHA DAG lanes (`incoming`, `pass-through`, `merge`, `outgoing`)
@@ -474,7 +474,7 @@ pub fn draw_git_surface(
                                     v.canvas_static("gh-gr-$ci", ui.Size { w: graph_w, h: 46.0 }, { mut ctx =>
                                         let node_x = 8.0 + gr.col.to_f32() * 10.0
                                         for pc in gr.pass_cols {
-                                            if pc < 6 {
+                                            if pc < 10 {
                                                 let px = 8.0 + pc.to_f32() * 10.0
                                                 let pcol = forge_ade_blood.core.theme.rgb(graph_palette[pc % 10])
                                                 ctx.line(ui.canvas.Pt.new(px, 0.0), ui.canvas.Pt.new(px, 46.0), ui.canvas.StrokeStyle { width: 1.5, ink: pcol })
@@ -482,7 +482,7 @@ pub fn draw_git_surface(
                                         }
                                         if !is_first_c {
                                             for ic in gr.incoming_cols {
-                                                if ic < 6 {
+                                                if ic < 10 {
                                                     let ix = 8.0 + ic.to_f32() * 10.0
                                                     let icol = forge_ade_blood.core.theme.rgb(graph_palette[ic % 10])
                                                     if ic == gr.col {
@@ -495,7 +495,7 @@ pub fn draw_git_surface(
                                         }
                                         if !is_last_c {
                                             for nc in gr.next_cols {
-                                                if nc < 6 {
+                                                if nc < 10 {
                                                     let nx = 8.0 + nc.to_f32() * 10.0
                                                     if nc == gr.col {
                                                         ctx.line(ui.canvas.Pt.new(node_x, 23.0), ui.canvas.Pt.new(nx, 46.0), ui.canvas.StrokeStyle { width: 1.6, ink: lane_col })
@@ -505,7 +505,7 @@ pub fn draw_git_surface(
                                                 }
                                             }
                                             for mc in gr.merge_cols {
-                                                if mc < 6 {
+                                                if mc < 10 {
                                                     let mx = 8.0 + mc.to_f32() * 10.0
                                                     let mcol = forge_ade_blood.core.theme.rgb(graph_palette[mc % 10])
                                                     ctx.quad_bezier(ui.canvas.Pt.new(node_x, 23.0), ui.canvas.Pt.new(mx, 26.0), ui.canvas.Pt.new(mx, 46.0), ui.canvas.StrokeStyle { width: 1.4, ink: mcol })
@@ -570,6 +570,10 @@ pub fn draw_git_surface(
                                     }
                                 }
                             }
+                            v.row("gtag-new", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
+                                forge_ade_blood.ui.kit.field_input(mut v, "gtag-in", "New tag name (e.g. v0.3.0)...", s.git_new_tag_draft, 30.0, kt_g.font(12.0, .Regular), false, kt_g, { move val => Msg.SetGitNewTagDraft { value: val } })
+                                primary_btn_state(mut v, "gtag-cr", "Create Tag", "", !s.git_new_tag_draft.trim().is_empty(), pal, Msg.GitCreateTag)
+                            }
                             if !s.git_tags.is_empty() {
                                 v.text("gtag-hdr", "TAGS (${s.git_tags.len()})", st_sec)
                                 for ti in 0..s.git_tags.len() {
@@ -580,7 +584,35 @@ pub fn draw_git_surface(
                                             let _ = draw_tabler_icon(s, mut v, "gtagi-$ti", "GitBranch", "a", 12.0)
                                             v.text("gtagt-$ti", tg, st_text)
                                         }
-                                        chip_btn(mut v, "gtag-co-$ti", "Checkout", "", false, pal, Msg.CheckoutBranch { branch: tg.clone() })
+                                        v.row("gtag-acts-$ti", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                                            chip_btn(mut v, "gtag-co-$ti", "Checkout", "", false, pal, Msg.CheckoutBranch { branch: tg.clone() })
+                                            hdr_tabler_btn(s, mut v, "gtag-rm-$ti", "Trash", false, pal, Msg.GitDeleteTag { name: tg.clone() })
+                                        }
+                                    }
+                                }
+                            }
+                            v.rect("gref-sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
+                            v.row("gref-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
+                                v.text("gref-t", "REFLOG & RECOVERY (${s.git_reflog_lines.len()})", st_sec)
+                                chip_tabler_btn(s, mut v, "gref-ld", "Load Reflog", "Refresh", false, pal, Msg.GitLoadReflog)
+                            }
+                            for rfi in 0..s.git_reflog_lines.len() {
+                                let rfl = s.git_reflog_lines[rfi]
+                                let rf_parts = rfl.split(" ")
+                                let rf_sha = if !rf_parts.is_empty() { rf_parts[0].clone() } else { "HEAD" }
+                                let is_arm = s.git_confirm_hard_reset == rf_sha
+                                let st_rr = v.style(ui.Style { hover_bg: .Some(pal.c_hover()), radius: 7.0, pad: ui.Insets.xy(10.0, 5.0) })
+                                v.row("gref-$rfi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 6.0, style: st_rr }) { mut v =>
+                                    v.text("gref-tx-$rfi", forge_ade_blood.core.fsutil.clip_ellipsis(rfl, 52), st_mono)
+                                    v.row("gref-a-$rfi", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                                        chip_btn(mut v, "gref-sf-$rfi", "Soft", "", false, pal, Msg.GitResetMode { mode: "soft", target: rf_sha.clone() })
+                                        chip_btn(mut v, "gref-mx-$rfi", "Mixed", "", false, pal, Msg.GitResetMode { mode: "mixed", target: rf_sha.clone() })
+                                        if is_arm {
+                                            chip_btn(mut v, "gref-hc-$rfi", "Confirm Hard", "", true, pal, Msg.GitResetMode { mode: "hard", target: rf_sha.clone() })
+                                            chip_btn(mut v, "gref-hx-$rfi", "Cancel", "", false, pal, Msg.GitCancelHardReset)
+                                        } else {
+                                            chip_btn(mut v, "gref-hd-$rfi", "Hard", "", false, pal, Msg.GitArmHardReset { target: rf_sha.clone() })
+                                        }
                                     }
                                 }
                             }
@@ -602,16 +634,20 @@ pub fn draw_git_surface(
                             }
                         }
                         if s.git_pr_create_open {
+                            let pr_lbl_u = if is_gitlab { "MR" } else { "PR" }
                             let st_prc = v.style(ui.Style { bg: .Some(c_elev), border: .Some(pal.c_border_subtle()), border_w: 1.0, radius: 9.0, pad: ui.Insets.all(10.0) })
                             v.col("gpr-create-card", ui.Box { w: .Fill, gap: 6.0, style: st_prc }) { mut v =>
-                                v.text("gpr-bh", "base: main  ←  head: ${br_name}", st_muted)
-                                forge_ade_blood.ui.kit.field_input(mut v, "gpr-nt", "PR title...", s.git_pr_title_draft, 30.0, kt_g.font(12.0, .Regular), false, kt_g, { move val => Msg.SetGitPrTitleDraft { value: val } })
-                                forge_ade_blood.ui.kit.field_input(mut v, "gpr-nb", "PR description / summary...", s.git_pr_body_draft, 52.0, kt_g.font(12.0, .Regular), true, kt_g, { move val => Msg.SetGitPrBodyDraft { value: val } })
+                                v.row("gpr-bh-row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                                    v.text("gpr-bh", "head: ${br_name}  →  base:", st_muted)
+                                    forge_ade_blood.ui.kit.field_input(mut v, "gpr-base", "Base branch (default repo branch, e.g. main)", s.git_pr_base_draft, 28.0, kt_g.font_mono(11.5, .Regular), false, kt_g, { move val => Msg.SetGitPrBaseDraft { value: val } })
+                                }
+                                forge_ade_blood.ui.kit.field_input(mut v, "gpr-nt", "${pr_lbl_u} title...", s.git_pr_title_draft, 30.0, kt_g.font(12.0, .Regular), false, kt_g, { move val => Msg.SetGitPrTitleDraft { value: val } })
+                                forge_ade_blood.ui.kit.field_input(mut v, "gpr-nb", "${pr_lbl_u} description / summary...", s.git_pr_body_draft, 52.0, kt_g.font(12.0, .Regular), true, kt_g, { move val => Msg.SetGitPrBodyDraft { value: val } })
                                 v.row("gpr-na", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
                                     chip_btn(mut v, "gpr-nd", if s.git_pr_draft_flag { "Draft: ON" } else { "Draft: OFF" }, "", s.git_pr_draft_flag, pal, Msg.ToggleGitPrDraftFlag)
                                     v.row("gpr-nar", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
                                         chip_btn(mut v, "gpr-nc", "Cancel", "", false, pal, Msg.ToggleGitPrCreate)
-                                        primary_btn_state(mut v, "gpr-ns", "Create PR", "", !s.git_pr_title_draft.trim().is_empty(), pal, Msg.GitPrCreate)
+                                        primary_btn_state(mut v, "gpr-ns", "Create ${pr_lbl_u}", "", !s.git_pr_title_draft.trim().is_empty(), pal, Msg.GitPrCreate)
                                     }
                                 }
                             }
@@ -652,11 +688,17 @@ pub fn draw_git_surface(
                                 }
                             }
                             if !s.git_pr_selected_num.is_empty() {
+                                let pr_det_lbl = if is_gitlab { "MR !${s.git_pr_selected_num}" } else { "PR #${s.git_pr_selected_num}" }
                                 let st_det = v.style(ui.Style { bg: .Some(c_elev), border: .Some(pal.c_border_subtle()), border_w: 1.0, radius: 10.0, pad: ui.Insets.all(12.0) })
-                                v.col("gpr-det", ui.Box { w: .Fixed { pt: 400.0 }, h: .Fill, gap: 8.0, style: st_det }) { mut v =>
+                                v.col("gpr-det", ui.Box { w: .Fixed { pt: 460.0 }, h: .Fill, gap: 8.0, style: st_det }) { mut v =>
                                     v.row("gpr-dh", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
-                                        v.text("gpr-dt", "PR #${s.git_pr_selected_num}", st_med)
+                                        v.text("gpr-dt", pr_det_lbl, st_med)
                                         hdr_tabler_btn(s, mut v, "gpr-dx", "X", false, pal, Msg.GitPrCloseDetail)
+                                    }
+                                    v.row("gpr-dtabs", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
+                                        chip_btn(mut v, "gpr-to", "Overview", "", s.git_pr_detail_tab == "overview", pal, Msg.GitPrSetDetailTab { tab: "overview" })
+                                        chip_btn(mut v, "gpr-tc", "Checks", "", s.git_pr_detail_tab == "checks", pal, Msg.GitPrSetDetailTab { tab: "checks" })
+                                        chip_btn(mut v, "gpr-tf", "Files", "", s.git_pr_detail_tab == "files", pal, Msg.GitPrSetDetailTab { tab: "files" })
                                     }
                                     v.row("gpr-dacts", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
                                         chip_btn(mut v, "gpr-dck", "Checkout", "", false, pal, Msg.GitPrCheckout { num: s.git_pr_selected_num.clone() })
@@ -665,10 +707,46 @@ pub fn draw_git_surface(
                                         chip_btn(mut v, "gpr-mrb", "Rebase", "", false, pal, Msg.GitPrMerge { num: s.git_pr_selected_num.clone(), method: "rebase" })
                                     }
                                     v.scroll("gpr-dbody", ui.Box { w: .Fill, h: .Fill, gap: 2.0, style: st_scroll }) { mut v =>
-                                        let di: u64 = 0
-                                        for dln in s.git_pr_detail_text.lines() {
-                                            v.text("gpr-dl-$di", dln, st_muted)
-                                            di += 1
+                                        if s.git_pr_detail_tab == "checks" {
+                                            let c_txt = if s.git_pr_checks_text.trim().is_empty() { "No CI checks reported yet." } else { s.git_pr_checks_text.clone() }
+                                            let ci: u64 = 0
+                                            for dln in c_txt.lines() {
+                                                v.text("gpr-ck-$ci", dln, st_mono)
+                                                ci += 1
+                                            }
+                                        } else if s.git_pr_detail_tab == "files" {
+                                            let f_txt = if s.git_pr_diff_text.trim().is_empty() { "No diff loaded yet." } else { s.git_pr_diff_text.clone() }
+                                            let fi: u64 = 0
+                                            for dln in f_txt.lines() {
+                                                let st_df = if dln.starts_with("@@") {
+                                                    st_hunk
+                                                } else if dln.starts_with("+") && !dln.starts_with("+++") {
+                                                    st_add
+                                                } else if dln.starts_with("-") && !dln.starts_with("---") {
+                                                    st_del
+                                                } else {
+                                                    st_muted
+                                                }
+                                                let row_st = if dln.starts_with("@@") {
+                                                    st_hunk_row
+                                                } else if dln.starts_with("+") && !dln.starts_with("+++") {
+                                                    st_add_row
+                                                } else if dln.starts_with("-") && !dln.starts_with("---") {
+                                                    st_del_row
+                                                } else {
+                                                    v.style(ui.Style { pad: ui.Insets.xy(6.0, 0.5) })
+                                                }
+                                                v.row("gpr-fr-$fi", ui.Box { w: .Fill, style: row_st }) { mut v =>
+                                                    v.text("gpr-fl-$fi", dln, st_df)
+                                                }
+                                                fi += 1
+                                            }
+                                        } else {
+                                            let di: u64 = 0
+                                            for dln in s.git_pr_detail_text.lines() {
+                                                v.text("gpr-dl-$di", dln, st_muted)
+                                                di += 1
+                                            }
                                         }
                                     }
                                 }
