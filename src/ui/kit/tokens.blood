@@ -289,6 +289,32 @@ pub fn KitTheme.font_chat(t: KitTheme, base_pt: f32) -> ui.Font {
     }
 }
 
+/// Scaled chat prose font at explicit weight sharing identical 1.55× line height so bold/links never shift baselines.
+@inline
+pub fn KitTheme.font_chat_weight(t: KitTheme, base_pt: f32, weight: FontWeight) -> ui.Font {
+    let sz = t.pt(base_pt)
+    ui.Font {
+        size_pt: sz,
+        face: sans_face(t.use_geist, weight),
+        explicit_face: t.use_geist,
+        line_height: sz * forge_ade_blood.core.theme.LINE_HEIGHT_CHAT,
+        trim_line_height: true,
+    }
+}
+
+/// Scaled inline code font sharing the surrounding chat 1.55× line height (matching Go `mygo/ui/markdown`).
+@inline
+pub fn KitTheme.font_chat_mono(t: KitTheme, code_pt: f32, body_pt: f32, weight: FontWeight) -> ui.Font {
+    let lh_sz = t.pt(body_pt)
+    ui.Font {
+        size_pt: t.pt(code_pt),
+        face: mono_face(t.use_geist, weight),
+        explicit_face: t.use_geist,
+        line_height: lh_sz * forge_ade_blood.core.theme.LINE_HEIGHT_CHAT,
+        trim_line_height: true,
+    }
+}
+
 /// Scaled monospace font (`Geist Mono`) for code, tabular counters, shortcuts, and line numbers.
 @inline
 pub fn KitTheme.font_mono(t: KitTheme, base_pt: f32, weight: FontWeight) -> ui.Font {

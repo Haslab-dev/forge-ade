@@ -1611,11 +1611,20 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 let local_down = next_top - msg_offsets[aidx]
                 let a_end = if aidx + 1 < n { msg_offsets[aidx + 1] } else { total_h }
                 let a_h = if a_end > msg_offsets[aidx] { a_end - msg_offsets[aidx] } else { 60.0 }
-                let max_down = a_h * 0.85
-                let clamped_down = if local_down < 0.0 { 0.0 } else if local_down > max_down { max_down } else { local_down }
-                s.chat_anchor_msg_idx = .Some(aidx)
-                s.chat_up_offset_px = -clamped_down
-                s.chat_follow_bottom = false
+                let rem_below = if total_h > msg_offsets[aidx] { total_h - msg_offsets[aidx] } else { a_h }
+                if rem_below <= vp_h_est * 0.95 {
+                    s.chat_anchor_msg_idx = .None
+                    s.chat_up_offset_px = 0.0
+                    s.chat_follow_bottom = true
+                } else {
+                    let safe_h = if a_h > 96.0 { a_h - 64.0 } else { 0.0 }
+                    let max_by_rem = rem_below - vp_h_est * 0.95
+                    let max_down = if safe_h * 0.50 < max_by_rem { safe_h * 0.50 } else { max_by_rem }
+                    let clamped_down = if local_down < 0.0 { 0.0 } else if local_down > max_down { max_down } else { local_down }
+                    s.chat_anchor_msg_idx = .Some(aidx)
+                    s.chat_up_offset_px = -clamped_down
+                    s.chat_follow_bottom = false
+                }
             }
         }
         .CloseOverlays => {
@@ -3052,6 +3061,8 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                         s.pending_prompt_text = prev_prompt.trim()
                         s.status_banner = "Retrying"
                         s.chat_follow_bottom = true
+                        s.chat_up_offset_px = 0.0
+                        s.chat_anchor_msg_idx = .None
                         s.pending = .ContinueTurn
                     }
                 }
@@ -4384,6 +4395,7 @@ priv fn open_disk_session_now(
     }
     s.chat_follow_bottom = true
     s.chat_up_offset_px = 0.0
+    s.chat_anchor_msg_idx = .None
     // Fast path: already hydrated session in memory switches in <1ms without touching disk.
     if s.eng.rakit.agents.get_session_index(session_id) is .Some(existing_idx) {
         if s.eng.rakit.agents.sessions[existing_idx].messages.is_empty() {
@@ -7864,14 +7876,14 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
 
     let r: ui.app.Runner<ui.app.Main, Msg> = if shot_mode { ui.app.Runner.open_headless() } else { ui.app.Runner.open() }
     defer r.close()
-    // Register static TTF font families (never variable `SFNS.ttf`, which Metal renders at Ultralight wght=100!).
-    // Slots 16..23 (macOS Metal rejects face < FACE_USER). Default: Plus Jakarta Sans (static 400/500/600/700).
+    // Register static v1.802 TTF font families (variable `Geist-Variable.ttf` / `SFNS.ttf` render at Ultralight wght=100 on Blood Metal).
+    // Slots 16..23 (macOS Metal rejects face < FACE_USER). Default: Geist (static 400/500/600/700).
     let (ui_reg, ui_med, ui_semi, ui_bold) = resolve_ui_font_paths(app_state.eng.workspace_root, app_state.bundle_resource_dir, app_state.eng.theme.font_family)
     let geist_mono_reg = resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/GeistMono-Regular.ttf")
     let geist_mono_med = resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/GeistMono-Medium.ttf")
     let geist_mono_semi = resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/GeistMono-SemiBold.ttf")
-    let geist_mono_bold_cand = resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/GeistMono-Bold.ttf")
-    let geist_mono_bold = if std.sys.Fs.exists(geist_mono_bold_cand) ?? false { geist_mono_bold_cand } else { geist_mono_semi.clone() }
+    // Keep all Geist Mono weights on v1.802 (`GeistMono-Bold.ttf` in assets is an older v1.700 ttfautohint build).
+    let geist_mono_bold = geist_mono_semi.clone()
     let font_debug = match std.sys.Env.var("FORGE_FONT_DEBUG") { .Some(v) => v.trim() == "1", .None => false }
     // Pre-register on Runner so font descriptors are queued if Runner retains a FontSet.
     r.font(forge_ade_blood.core.theme.FACE_GEIST, ui_reg, 0u8)
@@ -7893,8 +7905,7 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
             let mr = resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/GeistMono-Regular.ttf")
             let mm = resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/GeistMono-Medium.ttf")
             let ms = resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/GeistMono-SemiBold.ttf")
-            let mb_cand = resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/GeistMono-Bold.ttf")
-            let mb = if std.sys.Fs.exists(mb_cand) ?? false { mb_cand } else { ms.clone() }
+            let mb = ms.clone()
             let ok_r: bool = false
             let ok_m: bool = false
             let ok_s: bool = false

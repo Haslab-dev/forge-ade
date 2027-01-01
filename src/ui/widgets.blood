@@ -867,6 +867,12 @@ priv fn strip_file_link_path(url: str) -> str {
     p[0..hash_i].clone().replace("%20", " ")
 }
 
+priv fn is_leading_punct_tok(s: str) -> bool {
+    if s.is_empty() { return false }
+    let b = s.byte(0)
+    b == 44u8 || b == 46u8 || b == 58u8 || b == 59u8 || b == 41u8 || b == 93u8 || b == 33u8 || b == 63u8
+}
+
 priv fn push_span_word(
     mut rows: Vec<Vec<forge_ade_blood.ui.markdown.InlineSpan>>,
     mut cur_row: Vec<forge_ade_blood.ui.markdown.InlineSpan>,
@@ -875,13 +881,15 @@ priv fn push_span_word(
     move sp: forge_ade_blood.ui.markdown.InlineSpan,
 ) -> u64 {
     let extra: u64 = match sp.kind {
-        .Code => 3,
-        .Link => 4,
+        .Code => 2,
+        .Link => 3,
         _ => 0,
     }
     let w_len = sp.text.len() + extra
     let next_cols = cur_cols
-    if next_cols > 0 && next_cols + w_len > max_cols {
+    // Never orphan leading punctuation (`,`, `.`, `:`, `;`, `)`, `]`, `!`, `?`) on the next line.
+    let glue_punct = !(sp.kind is .Code) && !(sp.kind is .Link) && is_leading_punct_tok(sp.text) && !cur_row.is_empty()
+    if !glue_punct && next_cols > 0 && next_cols + w_len > max_cols {
         rows.push(cur_row.clone())
         cur_row.clear()
         next_cols = 0
@@ -942,25 +950,24 @@ priv fn draw_rich_inline_text(
         if !(sp.kind is .Plain) { has_rich = true; break }
     }
     let body_pt = forge_ade_blood.core.theme.CHAT_FONT_SIZE
+    let code_pt = forge_ade_blood.core.theme.EDITOR_CODE_FONT_SIZE
     let st_plain = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: kt.font_chat(body_pt) })
-    let st_bold = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: kt.font(body_pt, .SemiBold) })
+    let st_bold = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: kt.font_chat_weight(body_pt, .SemiBold) })
     let st_italic = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text_muted)), font: kt.font_chat(body_pt) })
     let st_strike = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.placeholder)), font: kt.font_chat(body_pt) })
     let st_code = v.style(ui.Style {
-        color: .Some(forge_ade_blood.core.theme.rgb(pal.accent)),
-        bg: .Some(forge_ade_blood.core.theme.rgb(pal.code_bg)),
-        border: .Some(pal.c_border_subtle()),
-        border_w: 1.0,
+        color: .Some(forge_ade_blood.core.theme.rgb(pal.text)),
+        bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.text, 0.08)),
         radius: 4.0,
-        pad: ui.Insets.xy(4.0, 0.5),
-        font: kt.font_mono(12.0, .Medium),
+        pad: ui.Insets.xy(3.0, 0.0),
+        font: kt.font_chat_mono(code_pt, body_pt, .Regular),
     })
     let st_link = v.style(ui.Style {
         color: .Some(forge_ade_blood.core.theme.rgb(pal.running)),
         hover_bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.running, 0.14)),
         radius: 3.0,
-        pad: ui.Insets.xy(2.0, 0.5),
-        font: kt.font(body_pt, .Medium),
+        pad: ui.Insets.xy(1.0, 0.0),
+        font: kt.font_chat_weight(body_pt, .Medium),
     })
     if !has_rich {
         v.text(key, forge_ade_blood.ui.markdown.strip_inline_plain(raw), st_plain)
@@ -970,16 +977,16 @@ priv fn draw_rich_inline_text(
     let fscale = kt.font_size / 14.0
     let max_cols: u64 = if avail > 540.0 {
         let lane_est = avail - 440.0
-        let raw_cols = (lane_est / (8.4 * fscale)).to_u64()
-        if raw_cols < 52 { 52 } else if raw_cols > 96 { 96 } else { raw_cols }
+        let raw_cols = (lane_est / (8.9 * fscale)).to_u64()
+        if raw_cols < 48 { 48 } else if raw_cols > 88 { 88 } else { raw_cols }
     } else {
-        64
+        60
     }
     let wrapped = wrap_inline_spans(spans.view_of(), max_cols)
     v.col(key, ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
         for ri in 0..wrapped.len() {
             let line_spans = wrapped[ri]
-            v.row("${key}-ln$ri", ui.Box { w: .Hug, gap: 0.0, align: .Center }) { mut v =>
+            v.row("${key}-ln$ri", ui.Box { w: .Hug, gap: 0.0, align: .Baseline }) { mut v =>
                 for si in 0..line_spans.len() {
                     let sp = line_spans[si]
                     match sp.kind {
@@ -1026,13 +1033,13 @@ pub fn draw_markdown_message(
     let c_ok = forge_ade_blood.core.theme.rgb(pal.ok)
     let c_toolbar = forge_ade_blood.core.theme.rgb(pal.toolbar)
 
-    // Go ForgeADE heading scale synced to user font size preference (H1..H6 distinct!).
-    let st_h1 = v.style(ui.Style { color: .Some(c_text), font: kt.font_heading(22.0, .Bold), pad: ui.Insets { left: 0.0, top: 10.0, right: 0.0, bottom: 2.0, specified: true } })
-    let st_h2 = v.style(ui.Style { color: .Some(c_text), font: kt.font_heading(17.0, .SemiBold), pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 2.0, specified: true } })
-    let st_h3 = v.style(ui.Style { color: .Some(c_text), font: kt.font_heading(15.0, .SemiBold), pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 1.0, specified: true } })
-    let st_h4 = v.style(ui.Style { color: .Some(c_text), font: kt.font_heading(14.0, .SemiBold), pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 1.0, specified: true } })
-    let st_h5 = v.style(ui.Style { color: .Some(c_muted), font: kt.font_heading(13.0, .SemiBold), pad: ui.Insets { left: 0.0, top: 3.0, right: 0.0, bottom: 1.0, specified: true } })
-    let st_num = v.style(ui.Style { color: .Some(c_accent), font: kt.font_mono(12.0, .Medium), pad: ui.Insets { left: 0.0, top: 2.0, right: 0.0, bottom: 0.0, specified: true } })
+    // Go ForgeADE heading scale (`editor_theme.go:175-186`): 26 / 22 / 17 / 14 / 14 / 14.
+    let st_h1 = v.style(ui.Style { color: .Some(c_text), font: kt.font_heading(26.0, .Bold), pad: ui.Insets { left: 0.0, top: 12.0, right: 0.0, bottom: 2.0, specified: true } })
+    let st_h2 = v.style(ui.Style { color: .Some(c_text), font: kt.font_heading(22.0, .SemiBold), pad: ui.Insets { left: 0.0, top: 10.0, right: 0.0, bottom: 2.0, specified: true } })
+    let st_h3 = v.style(ui.Style { color: .Some(c_text), font: kt.font_heading(17.0, .SemiBold), pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 1.0, specified: true } })
+    let st_h4 = v.style(ui.Style { color: .Some(c_text), font: kt.font_heading(14.0, .SemiBold), pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 1.0, specified: true } })
+    let st_h5 = v.style(ui.Style { color: .Some(c_muted), font: kt.font_heading(14.0, .SemiBold), pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 1.0, specified: true } })
+    let st_num = v.style(ui.Style { color: .Some(c_muted), font: kt.font_chat_weight(forge_ade_blood.core.theme.CHAT_FONT_SIZE, .Medium) })
     let st_lang = v.style(ui.Style { color: .Some(c_muted), font: kt.font_mono(10.0, .Bold) })
     let st_meta = v.style(ui.Style { color: .Some(c_muted), font: kt.font_mono(10.0, .Regular) })
     let st_code = v.style(ui.Style { color: .Some(c_text), font: kt.font_code(13.0, .Regular) })

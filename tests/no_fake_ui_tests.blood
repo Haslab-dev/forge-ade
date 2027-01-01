@@ -202,8 +202,95 @@ test "markdown parse_inline_spans preserves bold, italic, strike, code, and link
         }
     }
     assert(saw_b && saw_i && saw_s && saw_c && saw_l)
+    // Verify nested inline code inside bold & links never leaks raw backticks or `**`.
+    let nested = forge_ade_blood.ui.markdown.parse_inline_spans("**Blood `0.0.26` Upgrade:** Built **Kit (`src/ui/kit/`):** and [`walkthrough.md`](file:///tmp/w.md).")
+    let saw_b_blood = false
+    let saw_c_ver = false
+    let saw_c_kit = false
+    let saw_l_wt = false
+    for sp in nested {
+        assert(!sp.text.contains("`"))
+        assert(!sp.text.contains("**"))
+        match sp.kind {
+            .Bold => if sp.text.contains("Blood") { saw_b_blood = true },
+            .Code => {
+                if sp.text == "0.0.26" { saw_c_ver = true }
+                if sp.text == "src/ui/kit/" { saw_c_kit = true }
+            }
+            .Link => if sp.text == "walkthrough.md" && sp.url == "file:///tmp/w.md" { saw_l_wt = true },
+            _ => {},
+        }
+    }
+    assert(saw_b_blood && saw_c_ver && saw_c_kit && saw_l_wt)
     assert(forge_ade_blood.ui.markdown.parse_tz_offset_secs("+0700") == 25200)
     assert(forge_ade_blood.ui.markdown.parse_tz_offset_secs("-0530") == -19800)
+}
+
+test "estimate_chat_offsets excludes collapsed tool prose and never scrolls chat blank" {
+    provide { std.sys.Host } {
+        let eng = forge_ade_blood.core.engine.ForgeEngine.new("", "/tmp")
+        let sess = eng.rakit.agents.create_session("orchestrator", "/tmp", "Collapsed Tools")
+        let sid = sess.id.clone()
+        let big_blocks: Vec<forge_ade_blood.rakit.agent.ContentBlock> = []
+        for i in 0..40 {
+            big_blocks.push(forge_ade_blood.rakit.agent.ContentBlock {
+                block_type: "text",
+                text: "Intermediate narration ${i}: running lots of checks and auditing many files across the entire repository for parity.",
+                tool_call_id: "",
+                name: "",
+                arguments_json: "",
+                is_error: false,
+            })
+            big_blocks.push(forge_ade_blood.rakit.agent.ContentBlock {
+                block_type: "tool_call",
+                text: "ok",
+                tool_call_id: "tc-$i",
+                name: "run_command",
+                arguments_json: "{\"CommandLine\":\"ls\"}",
+                is_error: false,
+            })
+        }
+        big_blocks.push(forge_ade_blood.rakit.agent.ContentBlock {
+            block_type: "text",
+            text: "Final concise answer line 1.\nLine 2.",
+            tool_call_id: "",
+            name: "",
+            arguments_json: "",
+            is_error: false,
+        })
+        if eng.rakit.agents.get_session_index(sid) is .Some(ix) {
+            for mi in 0..6 {
+                eng.rakit.agents.append_user_message(sid, "Turn ${mi}")
+                if mi == 5 {
+                    eng.rakit.agents.sessions[ix].messages.push(forge_ade_blood.rakit.agent.AgentMessage {
+                        id: "m-big",
+                        role: "assistant",
+                        blocks: big_blocks.clone(),
+                        timestamp_ns: 0,
+                        duration_ms: 1200,
+                    })
+                } else {
+                    eng.rakit.agents.append_assistant_message(sid, "Short reply ${mi}")
+                }
+            }
+        }
+        let st = forge_ade_blood.ui.AppState.new(move eng)
+        st.active_session_id = sid
+        let (tot_h, offs) = forge_ade_blood.ui.estimate_chat_offsets(st, 880.0)
+        assert(offs.len() == 12)
+        let last_h = tot_h - offs[11]
+        assert(last_h > 40.0 && last_h < 280.0)
+        // Jump + wheel down near bottom keeps a real message anchored (never negative push past bottom).
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.JumpToChatMsg { msg_idx: 11 }, ui.Cmds.new())
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.ChatScrollWheel { dy: 600.0 }, ui.Cmds.new())
+        let w = ui.Scene.open<forge_ade_blood.ui.Msg>(2048, 1280.0, 760.0)
+        defer w.close()
+        let sh = ui.FakeShell {}
+        let tx = ui.OutlineText {}
+        let _ = w.step_outline_with(st, mut sh, tx, forge_ade_blood.ui.draw_app_test)
+        let list_id = ui.Id.root().child("win-stack").child("root").child("workspace-col").child("content-row").child("agent-surface").child("msgs-row").child("msgs-stack").child("msgs-scroll")
+        assert(w.rect_of(list_id.child("mc-m-big")) is .Some(_))
+    }
 }
 
 test "SteerPrompt preserves active user draft when steering a queued prompt chip" {

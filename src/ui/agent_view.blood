@@ -352,18 +352,43 @@ pub fn estimate_chat_offsets(s: AppState, lane_w: f32) -> (f32, Vec<f32>) {
     let offsets: Vec<f32> = []
     let y: f32 = 0.0
     let inner_w: f32 = if lane_w > 120.0 { lane_w - 48.0 } else { 640.0 }
-    let fscale = forge_ade_blood.core.theme.scale_pt(13.5, s.eng.theme.font_size) / 13.5
-    let chars_per_line: f32 = (inner_w / (7.1 * fscale))
+    let fscale = forge_ade_blood.core.theme.scale_pt(forge_ade_blood.core.theme.CHAT_FONT_SIZE, s.eng.theme.font_size) / forge_ade_blood.core.theme.CHAT_FONT_SIZE
+    let chars_per_line: f32 = (inner_w / (7.8 * fscale))
     let cpl: u64 = if chars_per_line < 28.0 { 28 } else { chars_per_line.to_u64() }
-    let line_h: f32 = 20.5 * fscale
+    let line_h: f32 = 23.25 * fscale
     if s.eng.rakit.agents.get_session(s.active_session_id) is .Some(cs) {
         for cm in cs.messages {
             offsets.push(y)
-            let mh: f32 = 52.0
-            let txt = cm.text()
+            let mh: f32 = 42.0
+            let tc: u64 = 0
+            let last_tool_idx: u64 = 0
+            let has_th = false
+            for bi in 0..cm.blocks.len() {
+                let cb = cm.blocks[bi]
+                if cb.block_type == "tool_call" {
+                    tc += 1
+                    last_tool_idx = bi
+                } else if cb.block_type == "thinking" && !cb.text.trim().is_empty() {
+                    has_th = true
+                }
+            }
+            let expanded = is_in_list(s.expanded_thinking, cm.id)
+            // Measure ONLY actually rendered prose: collapsed `Worked` hides intermediate text before `last_tool_idx`!
+            let vis_txt = if tc > 0 && !expanded {
+                let acc = ""
+                for bi in (last_tool_idx + 1)..cm.blocks.len() {
+                    if cm.blocks[bi].block_type == "text" && !cm.blocks[bi].text.trim().is_empty() {
+                        if !acc.is_empty() { acc.push("\n") }
+                        acc.push(cm.blocks[bi].text)
+                    }
+                }
+                acc
+            } else {
+                cm.text()
+            }
             let lines_est: u64 = 0
             let in_code = false
-            for ln in txt.lines() {
+            for ln in vis_txt.lines() {
                 let tr = ln.trim()
                 if tr.starts_with("```") {
                     in_code = !in_code
@@ -379,17 +404,11 @@ pub fn estimate_chat_offsets(s: AppState, lane_w: f32) -> (f32, Vec<f32>) {
                 if !in_code && tr.starts_with("#") { mh += 8.0 }
                 if !in_code && tr.starts_with("|") { mh += 6.0 }
             }
-            if lines_est == 0 && !txt.is_empty() { lines_est = 1 }
-            mh += lines_est.to_f32() * (if in_code { 19.0 * fscale } else { line_h })
-            let tc: u64 = 0
-            let has_th = false
-            for cb in cm.blocks {
-                if cb.block_type == "tool_call" { tc += 1 }
-                else if cb.block_type == "thinking" && !cb.text.trim().is_empty() { has_th = true }
-            }
+            if lines_est == 0 && !vis_txt.is_empty() { lines_est = 1 }
+            mh += lines_est.to_f32() * (if in_code { 20.0 * fscale } else { line_h })
             if tc > 0 || has_th {
-                mh += 44.0
-                if is_in_list(s.expanded_thinking, cm.id) {
+                mh += 34.0
+                if expanded {
                     mh += (tc.to_f32() * 30.0) + (if has_th { 40.0 } else { 0.0 })
                 }
             }
@@ -649,8 +668,8 @@ pub fn draw_agent_surface(
     let c_warn = forge_ade_blood.core.theme.rgb(pal.warn)
 
     let st_title = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font_heading(16.0, .SemiBold) })
-    let st_body = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font_body(13.5) })
-    let st_user = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font_body(13.5) })
+    let st_body = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font_chat(forge_ade_blood.core.theme.CHAT_FONT_SIZE) })
+    let st_user = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font_body(13.0) })
     let st_muted = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font(11.5, .Regular) })
     let st_warn_tx = v.style(ui.Style { color: .Some(c_warn), font: s.kit_theme().font(11.5, .Regular) })
     let st_user_bubble = v.style(ui.Style { bg: .Some(c_bubble), border: .Some(c_border_sub), border_w: 1.0, radius: 10.0, pad: ui.Insets.xy(14.0, 10.0) })
@@ -889,7 +908,16 @@ pub fn draw_agent_surface(
                 let a_start = if aidx < msg_offsets.len() { msg_offsets[aidx] } else { 0.0 }
                 let a_end = if aidx + 1 < msg_offsets.len() { msg_offsets[aidx + 1] } else { est_h }
                 let a_h = if a_end > a_start { a_end - a_start } else { 60.0 }
-                let lo = -(a_h * 0.85)
+                let rem_below = if est_h > a_start { est_h - a_start } else { a_h }
+                // Never push a message above `y = 0` when remaining estimated content cannot fill the viewport!
+                let lo: f32 = if rem_below <= vp_h_est * 0.95 {
+                    0.0
+                } else {
+                    let safe_h = if a_h > 96.0 { a_h - 64.0 } else { 0.0 }
+                    let max_by_rem = rem_below - vp_h_est * 0.95
+                    let d = if safe_h * 0.50 < max_by_rem { safe_h * 0.50 } else { max_by_rem }
+                    -d
+                }
                 if s.chat_up_offset_px < lo { lo } else if s.chat_up_offset_px > 12.0 { 12.0 } else { s.chat_up_offset_px }
             }
             .None => {
@@ -899,7 +927,7 @@ pub fn draw_agent_surface(
         let list_at = match s.chat_anchor_msg_idx {
             .Some(raw_a) => {
                 let aidx = if msg_count == 0 { 0 } else if raw_a >= msg_count { msg_count - 1 } else { raw_a }
-                ui.ListAt { first: 0u64, end: msg_count, anchor: aidx, top: if eff_up > 0.0 { eff_up } else { eff_up }, sticky: .None, count: msg_count }
+                ui.ListAt { first: 0u64, end: msg_count, anchor: aidx, top: eff_up, sticky: .None, count: msg_count }
             }
             .None => {
                 if overflows {

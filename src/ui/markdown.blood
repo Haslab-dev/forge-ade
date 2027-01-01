@@ -354,8 +354,25 @@ priv fn utf8_char_step(s: str, i: u64) -> u64 {
     if i + step <= s.len() { i + step } else { s.len() }
 }
 
-/// Tokenize inline `**bold**`, `*italic*`, `~~strike~~`, `` `code` ``, and `[label](url)` runs.
-pub fn parse_inline_spans(raw: str) -> Vec<InlineSpan> {
+priv fn push_nested_spans(mut out: Vec<InlineSpan>, inner: str, outer_kind: InlineKind, outer_url: str, depth: u64) {
+    if depth >= 3 {
+        if !inner.is_empty() {
+            out.push(InlineSpan { kind: outer_kind, text: inner.clone(), url: outer_url.clone() })
+        }
+        return
+    }
+    let sub = parse_inline_spans_depth(inner, depth + 1)
+    for sp in sub {
+        match sp.kind {
+            .Plain => out.push(InlineSpan { kind: outer_kind, text: sp.text.clone(), url: outer_url.clone() }),
+            .Code => out.push(sp.clone()),
+            .Link => out.push(sp.clone()),
+            _ => out.push(InlineSpan { kind: if outer_kind is .Plain { sp.kind } else { outer_kind }, text: sp.text.clone(), url: if sp.url.is_empty() { outer_url.clone() } else { sp.url.clone() } }),
+        }
+    }
+}
+
+priv fn parse_inline_spans_depth(raw: str, depth: u64) -> Vec<InlineSpan> {
     let out: Vec<InlineSpan> = []
     let n = raw.len()
     let i: u64 = 0
@@ -370,11 +387,11 @@ pub fn parse_inline_spans(raw: str) -> Vec<InlineSpan> {
                 continue
             }
         }
-        // Bold: **...**
+        // Bold: **...** (recursively parses nested `code`, [links](url), ~~strike~~)
         if i + 1 < n && raw.byte(i) == 42u8 && raw.byte(i + 1) == 42u8 {
             if find_from_opt(raw, "**", i + 2) is .Some(close) {
                 if !buf.is_empty() { out.push(InlineSpan { kind: .Plain, text: buf.clone() }); buf = "" }
-                out.push(InlineSpan { kind: .Bold, text: raw[(i + 2)..close].clone() })
+                push_nested_spans(mut out, raw[(i + 2)..close].clone(), .Bold, "", depth)
                 i = close + 2
                 continue
             }
@@ -383,7 +400,7 @@ pub fn parse_inline_spans(raw: str) -> Vec<InlineSpan> {
         if i + 1 < n && raw.byte(i) == 126u8 && raw.byte(i + 1) == 126u8 {
             if find_from_opt(raw, "~~", i + 2) is .Some(close) {
                 if !buf.is_empty() { out.push(InlineSpan { kind: .Plain, text: buf.clone() }); buf = "" }
-                out.push(InlineSpan { kind: .Strike, text: raw[(i + 2)..close].clone() })
+                push_nested_spans(mut out, raw[(i + 2)..close].clone(), .Strike, "", depth)
                 i = close + 2
                 continue
             }
@@ -393,18 +410,24 @@ pub fn parse_inline_spans(raw: str) -> Vec<InlineSpan> {
             if find_from_opt(raw, "*", i + 1) is .Some(close) {
                 if close > i + 1 {
                     if !buf.is_empty() { out.push(InlineSpan { kind: .Plain, text: buf.clone() }); buf = "" }
-                    out.push(InlineSpan { kind: .Italic, text: raw[(i + 1)..close].clone() })
+                    push_nested_spans(mut out, raw[(i + 1)..close].clone(), .Italic, "", depth)
                     i = close + 1
                     continue
                 }
             }
         }
-        // Markdown link: [label](url)
+        // Markdown link: [label](url) (also parses nested `code` inside label)
         if raw.byte(i) == 91u8 {
             if find_from_opt(raw, "](", i + 1) is .Some(mid) {
                 if find_from_opt(raw, ")", mid + 2) is .Some(close) {
                     if !buf.is_empty() { out.push(InlineSpan { kind: .Plain, text: buf.clone() }); buf = "" }
-                    out.push(InlineSpan { kind: .Link, text: raw[(i + 1)..mid].clone(), url: raw[(mid + 2)..close].clone() })
+                    let lbl_raw = raw[(i + 1)..mid].clone()
+                    let url_raw = raw[(mid + 2)..close].clone()
+                    if lbl_raw.contains("`") {
+                        out.push(InlineSpan { kind: .Link, text: lbl_raw.replace("`", ""), url: url_raw })
+                    } else {
+                        out.push(InlineSpan { kind: .Link, text: lbl_raw, url: url_raw })
+                    }
                     i = close + 1
                     continue
                 }
@@ -418,6 +441,12 @@ pub fn parse_inline_spans(raw: str) -> Vec<InlineSpan> {
         out.push(InlineSpan { kind: .Plain, text: buf })
     }
     out
+}
+
+/// Tokenize inline `**bold**`, `*italic*`, `~~strike~~`, `` `code` ``, and `[label](url)` runs,
+/// including nested inline code/links inside bold/italic/strikethrough.
+pub fn parse_inline_spans(raw: str) -> Vec<InlineSpan> {
+    parse_inline_spans_depth(raw, 0)
 }
 
 /// Parse Markdown preserving inline `**bold**`, `*italic*`, `~~strike~~`, `` `code` ``, and `[label](url)`.
@@ -442,6 +471,7 @@ pub fn parse_blocks_rich(raw: str) -> Vec<MdBlock> {
         }
         if in_code { code_lines.push(line.clone()); continue }
         if trimmed.is_empty() { continue }
+        if trimmed.starts_with("<!--") && trimmed.ends_with("-->") { continue }
         if trimmed == "---" || trimmed == "***" { blocks.push(MdBlock.Rule); continue }
         if trimmed.starts_with("> ") { blocks.push(MdBlock.Quote { text: trimmed[2..trimmed.len()].trim() }); continue }
         if trimmed.starts_with("|") && trimmed.ends_with("|") {
