@@ -1,0 +1,120 @@
+namespace forge_ade_blood.core.remote
+
+// Remote Companion Bridge state & discovery ported from
+// `../forge-ade/app/native/pkg/ui/remote_bridge.go` and `remote_modal.go`.
+// Discovers real LAN IP, Tailscale IP, pairing token, and `remote-pwa/dist` assets.
+
+@derive(Eq, Show)
+pub struct RemoteDevice {
+    pub id: str
+    pub name: str
+    pub role: str = "viewer"
+    pub last_seen: str = ""
+}
+
+@derive(Eq, Show)
+pub struct RemoteBridgeStatus {
+    pub running: bool = false
+    pub port: u64 = 7890
+    pub lan_ip: str = ""
+    pub tailscale_ip: str = ""
+    pub pairing_token: str = ""
+    pub pwa_dist_path: str = ""
+    pub pwa_ready: bool = false
+    pub devices: Vec<RemoteDevice> = []
+}
+
+/// Detect local LAN IPv4 address (macOS `ipconfig`, Linux `hostname -I`).
+pub fn detect_lan_ip() -> str needs { std.sys.Env, std.sys.Process } {
+    let os = forge_ade_blood.core.platform.current_os()
+    if os == .MacOS {
+        let cmd = std.sys.command("ipconfig")
+        cmd.args.push("getifaddr")
+        cmd.args.push("en0")
+        let out = std.sys.Process.run_status(cmd) catch { _ => return "" }
+        let ip = out.stdout.trim()
+        if !ip.is_empty() && !ip.contains(" ") { return ip }
+    } else if os == .Linux {
+        let cmd = std.sys.command("hostname")
+        cmd.args.push("-I")
+        let out = std.sys.Process.run_status(cmd) catch { _ => return "" }
+        let parts = out.stdout.trim().split(" ")
+        if !parts.is_empty() && !parts[0].trim().is_empty() { return parts[0].trim() }
+    }
+    ""
+}
+
+/// Detect active Tailscale IPv4 address if installed and connected.
+pub fn detect_tailscale_ip() -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("tailscale")
+    cmd.args.push("ip")
+    cmd.args.push("-4")
+    let out = std.sys.Process.run_status(cmd) catch { _ => return "" }
+    match out.status {
+        .Code { code } => {
+            if code == 0 {
+                let first = out.stdout.trim().split("\n")
+                if !first.is_empty() { return first[0].trim() }
+            }
+            ""
+        }
+        _ => "",
+    }
+}
+
+/// Locate built `remote-pwa/dist` static bundle if present next to workspace.
+pub fn locate_pwa_dist(workspace_root: str) -> str needs { std.sys.Fs } {
+    let cands: [str; 3] = [
+        std.path.join(workspace_root, "remote-pwa/dist"),
+        std.path.join(workspace_root, "../forge-ade/app/remote-pwa/dist"),
+        "../forge-ade/app/remote-pwa/dist",
+    ]
+    for p in cands {
+        let idx = std.path.join(p, "index.html")
+        if std.sys.Fs.exists(idx) ?? false {
+            return p.clone()
+        }
+    }
+    ""
+}
+
+/// Generate a deterministic-format 6-character uppercase pairing code.
+pub fn format_pairing_code(seed: u64) -> str {
+    let alpha = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    let n = alpha.len()
+    let x = (if seed == 0 { 0x9E3779B9u64 } else { seed }) % 2147483648u64
+    let out = ""
+    for _ in 0..6 {
+        x = (x * 1103515245u64 + 12345u64) % 2147483648u64
+        let idx = (x >> 16) % n
+        out.push(alpha[idx..(idx + 1)].clone())
+    }
+    out
+}
+
+/// Build the primary pairing URL preferring Tailscale over LAN over loopback.
+pub fn RemoteBridgeStatus.pairing_url(st: RemoteBridgeStatus) -> str {
+    let host = if !st.tailscale_ip.is_empty() {
+        st.tailscale_ip.clone()
+    } else if !st.lan_ip.is_empty() {
+        st.lan_ip.clone()
+    } else {
+        "127.0.0.1"
+    }
+    "http://${host}:${st.port}/?pair=${st.pairing_token}"
+}
+
+/// Probe current host networking and PWA bundle readiness (honest status, never fakes running=true).
+pub fn inspect_remote_status(workspace_root: str, port: u64 = 7890, seed: u64 = 0) -> RemoteBridgeStatus needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let pwa = locate_pwa_dist(workspace_root)
+    RemoteBridgeStatus {
+        running: false,
+        port: if port == 0 { 7890 } else { port },
+        lan_ip: detect_lan_ip(),
+        tailscale_ip: detect_tailscale_ip(),
+        pairing_token: format_pairing_code(seed),
+        pwa_dist_path: pwa.clone(),
+        pwa_ready: !pwa.is_empty(),
+        devices: [],
+    }
+}

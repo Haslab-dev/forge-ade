@@ -1,7 +1,68 @@
 namespace forge_ade_blood.ui
 
-// Agent Automations Subview — scheduled workflows, trigger rules, approval gates, and secrets vault.
-// Built cleanly on `src/ui/kit/` components and official downloaded Tabler UI SVGs.
+// Agent Automations Subview — KPI strip, 3-node visual flow diagram (`automations_flow.go`),
+// natural cron normalization, and live schedule lifecycle controls.
+
+priv fn draw_automation_step_flow(
+    atlas: forge_ade_blood.ui.kit.TablerAtlas,
+    mut v: ui.View<Msg>,
+    key: str,
+    cron_expr: str,
+    prompt: str,
+    last_status: str,
+    kt: forge_ade_blood.ui.kit.KitTheme,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+) {
+    let trig_sub = if cron_expr.trim().is_empty() { "Manual trigger" } else { "Cron: ${cron_expr.trim()}" }
+    let prompt_sub = if prompt.trim().is_empty() {
+        "Run workspace prompt"
+    } else {
+        forge_ade_blood.core.fsutil.clip_ellipsis(prompt.trim(), 34)
+    }
+    let is_err = last_status == "error" || last_status == "failed"
+    let is_ok = last_status == "success" || last_status == "completed" || last_status == "active" || last_status == "scheduled"
+    let dot_hex = if is_err { pal.danger } else if is_ok { pal.ok } else { pal.accent }
+    let st_node = v.style(ui.Style {
+        bg: .Some(forge_ade_blood.core.theme.rgb(pal.canvas)),
+        border: .Some(pal.c_border_subtle()),
+        border_w: 1.0,
+        radius: 8.0,
+        pad: ui.Insets.xy(10.0, 6.0),
+    })
+    let st_nt = v.style(ui.Style { color: .Some(kt.text), font: kt.font(11.0, .SemiBold) })
+    let st_ns = v.style(ui.Style { color: .Some(kt.text_muted), font: kt.font(10.0, .Regular) })
+    let st_dot_info = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.running)), radius: 999.0 })
+    let st_dot_step = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(dot_hex)), radius: 999.0 })
+
+    v.row("${key}-flow", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+        v.row("${key}-n1", ui.Box { w: .Hug, gap: 6.0, align: .Center, style: st_node }) { mut v =>
+            v.rect("${key}-d1", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: st_dot_info })
+            let _ = forge_ade_blood.ui.kit.icon(atlas, mut v, "${key}-i1", .Clock, .Muted, 13.0)
+            v.col("${key}-c1", ui.Box { w: .Hug, gap: 1.0 }) { mut v =>
+                v.text("${key}-t1", "Trigger", st_nt)
+                v.text("${key}-s1", trig_sub, st_ns)
+            }
+        }
+        let _ = forge_ade_blood.ui.kit.icon(atlas, mut v, "${key}-a1", .ArrowRight, .Muted, 12.0)
+        v.row("${key}-n2", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: st_node }) { mut v =>
+            v.rect("${key}-d2", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: st_dot_step })
+            let _ = forge_ade_blood.ui.kit.icon(atlas, mut v, "${key}-i2", .Robot, .Accent, 13.0)
+            v.col("${key}-c2", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                v.text("${key}-t2", "Agent Step", st_nt)
+                v.text("${key}-s2", prompt_sub, st_ns)
+            }
+        }
+        let _ = forge_ade_blood.ui.kit.icon(atlas, mut v, "${key}-a2", .ArrowRight, .Muted, 12.0)
+        v.row("${key}-n3", ui.Box { w: .Hug, gap: 6.0, align: .Center, style: st_node }) { mut v =>
+            v.rect("${key}-d3", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: st_dot_step })
+            let _ = forge_ade_blood.ui.kit.icon(atlas, mut v, "${key}-i3", .Check, if is_ok { .Ok } else { .Muted }, 13.0)
+            v.col("${key}-c3", ui.Box { w: .Hug, gap: 1.0 }) { mut v =>
+                v.text("${key}-t3", "Result", st_nt)
+                v.text("${key}-s3", "History & Notify", st_ns)
+            }
+        }
+    }
+}
 
 pub fn draw_automations_surface(
     s: AppState,
@@ -14,13 +75,29 @@ pub fn draw_automations_surface(
     let st_tx = v.style(ui.Style { color: .Some(kt.text), font: kt.font_xs(.Medium) })
     let st_mu = v.style(ui.Style { color: .Some(kt.text_muted), font: kt.font_xs(.Regular) })
     let st_mono = v.style(ui.Style { color: .Some(kt.accent), font: kt.font_mono(11.5, .Medium) })
+    let st_kpi_val = v.style(ui.Style { color: .Some(kt.text), font: kt.font_heading(20.0, .Bold) })
+
+    let total_n = s.eng.integrations.schedules.len()
+    let active_n: u64 = 0
+    let paused_n: u64 = 0
+    let next_expr = "None"
+    for sc in s.eng.integrations.schedules {
+        if sc.status == "active" || sc.status == "scheduled" {
+            active_n += 1
+            if next_expr == "None" && !sc.next_run.trim().is_empty() {
+                next_expr = forge_ade_blood.core.integrations.parse_natural_cron(sc.next_run)
+            }
+        } else {
+            paused_n += 1
+        }
+    }
 
     v.col("auto-surface", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.row("auto-hdr", ui.Box { w: .Fill, h: .Fixed { pt: 48.0 }, justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
             v.row("auto-hl", ui.Box { w: .Hug, gap: 10.0, align: .Center }) { mut v =>
                 let _ = forge_ade_blood.ui.kit.icon(s.tabler_atlas, mut v, "auto-ic", .Clock, .Accent, 18.0)
                 v.text("auto-t", "Automations", st_h1)
-                forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "auto-cnt", "${s.eng.integrations.schedules.len()} schedules", .Muted, .None, kt)
+                forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "auto-cnt", "${total_n} schedules", .Muted, .None, kt)
             }
             v.row("auto-hr", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
                 forge_ade_blood.ui.kit.button(
@@ -36,7 +113,31 @@ pub fn draw_automations_surface(
         }
         forge_ade_blood.ui.kit.separator_h(mut v, "auto-sep", kt)
 
-        v.scroll("auto-body", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
+        let st_sc = v.style(ui.Style { clip_children: true, overscroll: .Stretch })
+        v.scroll("auto-body", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets.all(16.0), style: st_sc }) { mut v =>
+            // 4-KPI Summary Strip
+            v.row("auto-kpis", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
+                let k1 = forge_ade_blood.ui.kit.open_card(mut v, "ak-tot", 12.0, 2.0, kt)
+                v.text("ak-tot-l", "TOTAL", st_mu)
+                v.text("ak-tot-v", "${total_n}", st_kpi_val)
+                v.end(move k1)
+
+                let k2 = forge_ade_blood.ui.kit.open_card(mut v, "ak-act", 12.0, 2.0, kt)
+                v.text("ak-act-l", "ACTIVE", st_mu)
+                v.text("ak-act-v", "${active_n}", st_kpi_val)
+                v.end(move k2)
+
+                let k3 = forge_ade_blood.ui.kit.open_card(mut v, "ak-pau", 12.0, 2.0, kt)
+                v.text("ak-pau-l", "PAUSED", st_mu)
+                v.text("ak-pau-v", "${paused_n}", st_kpi_val)
+                v.end(move k3)
+
+                let k4 = forge_ade_blood.ui.kit.open_card(mut v, "ak-nxt", 12.0, 2.0, kt)
+                v.text("ak-nxt-l", "NEXT CRON", st_mu)
+                v.text("ak-nxt-v", forge_ade_blood.core.fsutil.clip_ellipsis(next_expr, 16), st_mono)
+                v.end(move k4)
+            }
+
             if s.eng.integrations.schedules.is_empty() {
                 forge_ade_blood.ui.kit.empty_state(
                     s.tabler_atlas,
@@ -53,45 +154,59 @@ pub fn draw_automations_surface(
                 for i in 0..s.eng.integrations.schedules.len() {
                     let sch = s.eng.integrations.schedules[i]
                     let is_act = sch.status == "active" || sch.status == "scheduled"
-                    let cg = forge_ade_blood.ui.kit.open_card(mut v, "auto-card-$i", 14.0, 8.0, kt)
+                    let norm_cron = forge_ade_blood.core.integrations.parse_natural_cron(sch.next_run)
+                    let cg = forge_ade_blood.ui.kit.open_card(mut v, "auto-card-$i", 14.0, 10.0, kt)
                     defer v.end(move cg)
                     v.row("auto-ct-$i", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
                         v.row("auto-cl-$i", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
                             let _ = forge_ade_blood.ui.kit.icon(s.tabler_atlas, mut v, "auto-cic-$i", .Bolt, if is_act { .Accent } else { .Muted }, 15.0)
                             v.text("auto-cn-$i", sch.id, st_hdr)
-                            if !sch.next_run.is_empty() {
-                                let norm_cron = forge_ade_blood.core.integrations.parse_natural_cron(sch.next_run)
+                            if !norm_cron.is_empty() {
                                 v.text("auto-cr-$i", norm_cron, st_mono)
                             }
                         }
-                        forge_ade_blood.ui.kit.badge(
-                            s.tabler_atlas,
-                            mut v,
-                            "auto-cb-$i",
-                            sch.status,
-                            if is_act { .Ok } else { .Muted },
-                            .Some(if is_act { .CircleCheck } else { .PlayerPause }),
-                            kt,
-                        )
+                        v.row("auto-crg-$i", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                            forge_ade_blood.ui.kit.badge(
+                                s.tabler_atlas,
+                                mut v,
+                                "auto-cb-$i",
+                                sch.status,
+                                if is_act { .Ok } else { .Muted },
+                                .Some(if is_act { .CircleCheck } else { .PlayerPause }),
+                                kt,
+                            )
+                            forge_ade_blood.ui.kit.switch(mut v, "auto-sw-$i", is_act, kt, Msg.ToggleSettingsSchedule { id: sch.id.clone() })
+                        }
                     }
+                    draw_automation_step_flow(s.tabler_atlas, mut v, "auto-f-$i", norm_cron, sch.prompt, sch.status, kt, pal)
                     if !sch.prompt.is_empty() {
                         v.text("auto-cp-$i", sch.prompt, st_mu)
                     }
                     v.row("auto-cf-$i", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
                         v.text("auto-cbot-$i", if sch.session_id.is_empty() { "Agent: Internal" } else { "Session: ${sch.session_id}" }, st_tx)
-                        forge_ade_blood.ui.kit.button(
-                            s.tabler_atlas,
-                            mut v,
-                            "auto-run-$i",
-                            "Run Now",
-                            forge_ade_blood.ui.kit.ButtonProps { variant: .AccentSoft, size: .Xs, icon: .Some(.PlayerPlay) },
-                            kt,
-                            Msg.RunSettingsScheduleNow { id: sch.id.clone() },
-                        )
+                        v.row("auto-cfa-$i", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                            forge_ade_blood.ui.kit.button(
+                                s.tabler_atlas,
+                                mut v,
+                                "auto-del-$i",
+                                "Delete",
+                                forge_ade_blood.ui.kit.ButtonProps { variant: .Ghost, size: .Xs, icon: .Some(.Trash) },
+                                kt,
+                                Msg.DeleteSettingsSchedule { id: sch.id.clone() },
+                            )
+                            forge_ade_blood.ui.kit.button(
+                                s.tabler_atlas,
+                                mut v,
+                                "auto-run-$i",
+                                "Run Now",
+                                forge_ade_blood.ui.kit.ButtonProps { variant: .AccentSoft, size: .Xs, icon: .Some(.PlayerPlay) },
+                                kt,
+                                Msg.RunSettingsScheduleNow { id: sch.id.clone() },
+                            )
+                        }
                     }
                 }
             }
-            let _ = pal
         }
     }
 }

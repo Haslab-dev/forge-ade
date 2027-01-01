@@ -1,0 +1,147 @@
+namespace forge_ade_blood.core.lsp
+
+// Language Server Protocol (JSON-RPC 2.0) framing, encoders, diagnostics parser,
+// and binary discovery ported from `../forge-ade/app/native/pkg/core/lsp/`.
+
+@derive(Copy, Eq, Hash, Show)
+pub enum DiagnosticSeverity {
+    Error
+    Warning
+    Info
+    Hint
+}
+
+@derive(Eq, Show)
+pub struct LspDiagnostic {
+    pub line: u64
+    pub character: u64
+    pub severity: DiagnosticSeverity
+    pub message: str
+    pub source: str = ""
+}
+
+@derive(Eq, Show)
+pub struct LspLocation {
+    pub uri: str
+    pub line: u64
+    pub character: u64
+}
+
+/// Frame a JSON-RPC 2.0 message with LSP `Content-Length` header.
+pub fn frame_message(json_body: str) -> str {
+    "Content-Length: ${json_body.len()}\r\n\r\n${json_body}"
+}
+
+/// Map a file extension to its standard LSP server binary candidate.
+pub fn server_for_path(path: str) -> str {
+    let low = forge_ade_blood.rakit.permission.to_lower_ascii(path.trim())
+    if low.ends_with(".go") { "gopls" }
+    else if low.ends_with(".rs") { "rust-analyzer" }
+    else if low.ends_with(".ts") || low.ends_with(".tsx") || low.ends_with(".js") || low.ends_with(".jsx") { "typescript-language-server" }
+    else if low.ends_with(".py") { "pyright-langserver" }
+    else if low.ends_with(".c") || low.ends_with(".cpp") || low.ends_with(".h") || low.ends_with(".m") { "clangd" }
+    else if low.ends_with(".blood") { "blood-lsp" }
+    else { "" }
+}
+
+/// Encode LSP `initialize` request payload.
+pub fn encode_initialize(req_id: u64, root_uri: str) -> str {
+    let rj = std.json.encode<str>(root_uri)
+    "{\"jsonrpc\":\"2.0\",\"id\":${req_id},\"method\":\"initialize\",\"params\":{\"processId\":null,\"rootUri\":${rj},\"capabilities\":{}}}"
+}
+
+/// Encode LSP `textDocument/definition` request payload.
+pub fn encode_definition(req_id: u64, uri: str, line: u64, character: u64) -> str {
+    let uj = std.json.encode<str>(uri)
+    "{\"jsonrpc\":\"2.0\",\"id\":${req_id},\"method\":\"textDocument/definition\",\"params\":{\"textDocument\":{\"uri\":${uj}},\"position\":{\"line\":${line},\"character\":${character}}}}"
+}
+
+/// Encode LSP `textDocument/hover` request payload.
+pub fn encode_hover(req_id: u64, uri: str, line: u64, character: u64) -> str {
+    let uj = std.json.encode<str>(uri)
+    "{\"jsonrpc\":\"2.0\",\"id\":${req_id},\"method\":\"textDocument/hover\",\"params\":{\"textDocument\":{\"uri\":${uj}},\"position\":{\"line\":${line},\"character\":${character}}}}"
+}
+
+/// Encode LSP `textDocument/rename` request payload.
+pub fn encode_rename(req_id: u64, uri: str, line: u64, character: u64, new_name: str) -> str {
+    let uj = std.json.encode<str>(uri)
+    let nj = std.json.encode<str>(new_name)
+    "{\"jsonrpc\":\"2.0\",\"id\":${req_id},\"method\":\"textDocument/rename\",\"params\":{\"textDocument\":{\"uri\":${uj}},\"position\":{\"line\":${line},\"character\":${character}},\"newName\":${nj}}}"
+}
+
+/// Parse `textDocument/publishDiagnostics` JSON-RPC notification into structured diagnostics.
+pub fn parse_diagnostics(json_body: str) -> Vec<LspDiagnostic> {
+    let out: Vec<LspDiagnostic> = []
+    let tr = json_body.trim()
+    if !tr.starts_with("{") { return out }
+    let cur = std.json.Cursor.new(tr)
+    if (cur.opt_field("params") catch { _ => .None }) is .Some(params) {
+        if (params.opt_field("diagnostics") catch { _ => .None }) is .Some(arr) {
+            loop (i: u64 = 0) {
+                let it = arr.index(i) catch { _ => break }
+                let msg = it.str_or("message", "") catch { _ => "" }
+                let src = it.str_or("source", "") catch { _ => "" }
+                let sev_n = it.u64_or("severity", 1) catch { _ => 1 }
+                let sev = match sev_n {
+                    1 => DiagnosticSeverity.Error,
+                    2 => DiagnosticSeverity.Warning,
+                    3 => DiagnosticSeverity.Info,
+                    _ => DiagnosticSeverity.Hint,
+                }
+                let line: u64 = 0
+                let ch: u64 = 0
+                if (it.opt_field("range") catch { _ => .None }) is .Some(rg) {
+                    if (rg.opt_field("start") catch { _ => .None }) is .Some(st) {
+                        line = st.u64_or("line", 0) catch { _ => 0 }
+                        ch = st.u64_or("character", 0) catch { _ => 0 }
+                    }
+                }
+                if !msg.is_empty() {
+                    out.push(LspDiagnostic { line, character: ch, severity: sev, message: msg, source: src })
+                }
+                continue(i + 1)
+            }
+        }
+    }
+    out
+}
+
+/// Parse `textDocument/definition` Location or Location[] response.
+pub fn parse_locations(json_body: str) -> Vec<LspLocation> {
+    let out: Vec<LspLocation> = []
+    let tr = json_body.trim()
+    if !tr.starts_with("{") { return out }
+    let cur = std.json.Cursor.new(tr)
+    if (cur.opt_field("result") catch { _ => .None }) is .Some(res) {
+        let single_uri = res.str_or("uri", "") catch { _ => "" }
+        if !single_uri.is_empty() {
+            let line: u64 = 0
+            let ch: u64 = 0
+            if (res.opt_field("range") catch { _ => .None }) is .Some(rg) {
+                if (rg.opt_field("start") catch { _ => .None }) is .Some(st) {
+                    line = st.u64_or("line", 0) catch { _ => 0 }
+                    ch = st.u64_or("character", 0) catch { _ => 0 }
+                }
+            }
+            out.push(LspLocation { uri: single_uri, line, character: ch })
+            return out
+        }
+        loop (i: u64 = 0) {
+            let it = res.index(i) catch { _ => break }
+            let uri = it.str_or("uri", "") catch { _ => "" }
+            if !uri.is_empty() {
+                let line: u64 = 0
+                let ch: u64 = 0
+                if (it.opt_field("range") catch { _ => .None }) is .Some(rg) {
+                    if (rg.opt_field("start") catch { _ => .None }) is .Some(st) {
+                        line = st.u64_or("line", 0) catch { _ => 0 }
+                        ch = st.u64_or("character", 0) catch { _ => 0 }
+                    }
+                }
+                out.push(LspLocation { uri, line, character: ch })
+            }
+            continue(i + 1)
+        }
+    }
+    out
+}

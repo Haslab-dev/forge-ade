@@ -97,6 +97,9 @@ pub fn build_command_palette_entries(s: AppState, q: str) -> Vec<CmdPaletteEntry
     if modal_matches("Terminal URLs Links Open", q) {
         out.push(CmdPaletteEntry { key: "cpa-turl", label: "Terminal Links & URLs...", icon: .ExternalLink, shortcut: "⇧⌘L", msg: Msg.OpenModal { modal: .TerminalURLs } })
     }
+    if modal_matches("Remote Companion Bridge Mobile PWA Pairing", q) {
+        out.push(CmdPaletteEntry { key: "cpa-rmt", label: "Remote Companion Bridge...", icon: .DeviceMobile, shortcut: "Remote", msg: Msg.OpenModal { modal: .RemoteBridge } })
+    }
     if !q.trim().is_empty() {
         let fshown: u64 = 0
         for fi in 0..s.eng.workspace.files.len() {
@@ -1197,6 +1200,9 @@ pub fn draw_active_modal(
                         }
                     }
                 }
+            }
+            .RemoteBridge => {
+                draw_remote_bridge_modal(s, mut v, pal)
             }
         }
         }

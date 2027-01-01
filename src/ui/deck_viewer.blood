@@ -1,0 +1,131 @@
+namespace forge_ade_blood.ui.deck_viewer
+
+// Presentation Deck & Motion Viewer ported from
+// `../forge-ade/app/native/pkg/ui/deck_viewer.go`.
+
+/// True when `name` matches an Open Design presentation or HyperFrames motion file.
+pub fn is_deck_or_motion_file(name: str) -> bool {
+    let low = forge_ade_blood.rakit.permission.to_lower_ascii(name.trim())
+    let base = forge_ade_blood.ui.workspace_leaf(low)
+    base == "deck.html"
+        || base == "motion.html"
+        || low.ends_with(".deck.html")
+        || low.ends_with(".motion.html")
+        || low.ends_with(".mp4")
+        || low.ends_with(".pptx")
+}
+
+/// Scan the active workspace (max depth 2) for deck & motion artifacts.
+/// Skips dotfiles, `node_modules`, `dist`, `build`, and `ssh://` remote paths.
+pub fn scan_workspace_decks(root: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let clean = root.trim()
+    if clean.is_empty() || clean.starts_with("ssh://") || !(std.sys.Fs.exists(clean) ?? false) {
+        return out
+    }
+    let common: [str; 4] = ["deck.html", "motion.html", "motion.mp4", "presentation.pptx"]
+    for t in common {
+        let p = std.path.join(clean, t)
+        if std.sys.Fs.exists(p) ?? false {
+            out.push(p)
+        }
+    }
+    let dirs: Vec<(str, u64)> = [(clean.clone(), 0)]
+    let di: u64 = 0
+    while di < dirs.len() {
+        let cur_dir = dirs[di].0.clone()
+        let depth = dirs[di].1
+        di += 1
+        let entries = std.sys.Fs.list(cur_dir) catch { _ => continue }
+        for e in entries {
+            if e.name.starts_with(".") || e.name == "node_modules" || e.name == "dist" || e.name == "build" || e.name == "target" {
+                continue
+            }
+            let full = std.path.join(cur_dir, e.name)
+            if e.kind is .Dir {
+                if depth < 2 {
+                    dirs.push((full, depth + 1))
+                }
+            } else if is_deck_or_motion_file(e.name) {
+                let dup = false
+                for ex in out {
+                    if ex == full { dup = true; break }
+                }
+                if !dup { out.push(full) }
+            }
+        }
+    }
+    out
+}
+
+/// Render the Deck & Motion Viewer panel (honest empty state on `ssh://` remotes).
+pub fn draw_deck_viewer(
+    s: forge_ade_blood.ui.AppState,
+    mut v: ui.View<forge_ade_blood.ui.Msg>,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+    decks: [str],
+) {
+    let kt = s.kit_theme()
+    let st_hdr = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: kt.font_sm(.SemiBold) })
+    let st_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: kt.font_xs(.Medium) })
+    let st_mu = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text_muted)), font: kt.font_xs(.Regular) })
+    let st_card = v.style(ui.Style {
+        bg: .Some(forge_ade_blood.core.theme.rgb(pal.canvas)),
+        border: .Some(pal.c_border_subtle()),
+        border_w: 1.0,
+        radius: 8.0,
+        pad: ui.Insets.all(10.0),
+    })
+
+    v.col("deck-viewer", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(12.0) }) { mut v =>
+        v.row("dv-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+            v.row("dv-hl", ui.Box { w: .Hug, gap: 7.0, align: .Center }) { mut v =>
+                let _ = forge_ade_blood.ui.kit.icon(s.tabler_atlas, mut v, "dv-ic", .Presentation, .Accent, 16.0)
+                v.text("dv-t", "Decks & Motion (${decks.len()})", st_hdr)
+            }
+            forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "dv-stu", "Open Studio", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Xs }, kt, forge_ade_blood.ui.Msg.SetMode { mode: .Studio })
+        }
+        if s.eng.workspace_root.starts_with("ssh://") {
+            forge_ade_blood.ui.kit.alert_banner(
+                s.tabler_atlas,
+                mut v,
+                "dv-ssh-warn",
+                "Remote workspace",
+                "Deck & Motion file:// previews are local-only and cannot load directly over ssh://.",
+                .Info,
+                kt,
+            )
+        } else if decks.is_empty() {
+            forge_ade_blood.ui.kit.empty_state(
+                s.tabler_atlas,
+                mut v,
+                "dv-empty",
+                .Presentation,
+                "No decks or motion files found",
+                "Add deck.html, motion.html, *.deck.html, or *.motion.html in your workspace.",
+                "Open Studio Mode",
+                kt,
+                .Some(forge_ade_blood.ui.Msg.SetMode { mode: .Studio }),
+            )
+        } else {
+            let st_sc = v.style(ui.Style { clip_children: true, overscroll: .Stretch })
+            v.scroll("dv-list", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: st_sc }) { mut v =>
+                for i in 0..decks.len() {
+                    let dp = decks[i]
+                    let leaf = forge_ade_blood.ui.workspace_leaf(dp)
+                    let is_motion = forge_ade_blood.rakit.permission.to_lower_ascii(leaf).contains("motion")
+                    v.row("dv-r-$i", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 8.0, style: st_card }) { mut v =>
+                        v.row("dv-rl-$i", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                            let _ = forge_ade_blood.ui.kit.icon(s.tabler_atlas, mut v, "dv-ri-$i", if is_motion { .Bolt } else { .Presentation }, .Accent, 15.0)
+                            v.col("dv-rc-$i", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                                v.text("dv-rn-$i", leaf, st_tx)
+                                v.text("dv-rp-$i", dp, st_mu)
+                            }
+                        }
+                        forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "dv-op-$i", "Open", forge_ade_blood.ui.kit.ButtonProps { variant: .Primary, size: .Xs }, kt, forge_ade_blood.ui.Msg.OpenStudioExternal { path: dp.clone() })
+                    }
+                }
+            }
+        }
+    }
+}

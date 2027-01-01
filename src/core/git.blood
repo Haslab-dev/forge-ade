@@ -897,7 +897,7 @@ pub fn GitEngine.list_prs(g: GitEngine, repo_path: str, state: str = "open") -> 
                     ac.str_or("username", "") catch { _ => "" }
                 } else { "" }
                 if num > 0 {
-                    out.push("${num}|${mstate}|${title}|${author}|${branch}|${url}")
+                    out.push("${num}|${mstate}|${title}|${branch}|${url}")
                 }
                 continue(i + 1)
             }
@@ -941,15 +941,39 @@ pub fn parse_pr_row(line: str) -> (str, str, str, str, str) {
     (num, st_pr, title, head, url)
 }
 
-/// Create a GitHub pull request using `gh pr create`.
+/// Create a GitHub pull request (`gh pr create`) or GitLab merge request (`glab mr create`).
 pub fn GitEngine.pr_create(
-    _g: GitEngine,
+    g: GitEngine,
     repo_path: str,
     title: str,
     body: str,
     draft: bool,
+    base: str = "",
 ) -> Result<str, str> needs { std.sys.Process } {
     if title.trim().is_empty() { return .Err("PR title is required") }
+    if g.remote_host(repo_path).contains("gitlab") {
+        let gcmd = std.sys.command("glab")
+        gcmd.args.push("mr")
+        gcmd.args.push("create")
+        gcmd.args.push("--title")
+        gcmd.args.push(title.trim())
+        gcmd.args.push("--description")
+        gcmd.args.push(body.trim())
+        gcmd.args.push("--yes")
+        if !base.trim().is_empty() {
+            gcmd.args.push("--target-branch")
+            gcmd.args.push(base.trim())
+        }
+        if draft { gcmd.args.push("--draft") }
+        if !repo_path.trim().is_empty() { gcmd.cwd = repo_path.trim() }
+        let gout = std.sys.Process.run_status(gcmd) catch { e => return .Err("glab mr create failed: $e") }
+        let gcode: u8 = match gout.status { .Code { code } => code, _ => 255u8 }
+        return if gcode == 0 {
+            .Ok(gout.stdout.trim())
+        } else {
+            .Err(if gout.stderr.trim().is_empty() { gout.stdout.trim() } else { gout.stderr.trim() })
+        }
+    }
     let cmd = std.sys.command("gh")
     cmd.args.push("pr")
     cmd.args.push("create")
@@ -957,6 +981,10 @@ pub fn GitEngine.pr_create(
     cmd.args.push(title.trim())
     cmd.args.push("--body")
     cmd.args.push(body.trim())
+    if !base.trim().is_empty() {
+        cmd.args.push("--base")
+        cmd.args.push(base.trim())
+    }
     if draft { cmd.args.push("--draft") }
     if !repo_path.trim().is_empty() { cmd.cwd = repo_path.trim() }
     let out = std.sys.Process.run_status(cmd) catch { e => return .Err("gh pr create failed: $e") }
@@ -993,28 +1021,82 @@ pub fn GitEngine.pr_view_detail(g: GitEngine, repo_path: str, num: str) -> str n
     if !out.stdout.trim().is_empty() { out.stdout.trim() } else { out.stderr.trim() }
 }
 
-/// Check out a pull request branch locally via `gh pr checkout`.
-pub fn GitEngine.pr_checkout(_g: GitEngine, repo_path: str, num: str) -> str needs { std.sys.Process } {
+/// Load CI checks status for a PR (`gh pr checks`) or MR (`glab ci status`).
+pub fn GitEngine.pr_checks(g: GitEngine, repo_path: str, num: str) -> str needs { std.sys.Process } {
+    if g.remote_host(repo_path).contains("gitlab") {
+        let gcmd = std.sys.command("glab")
+        gcmd.args.push("ci")
+        gcmd.args.push("status")
+        if !repo_path.trim().is_empty() { gcmd.cwd = repo_path.trim() }
+        let gout = std.sys.Process.run_status(gcmd) catch { _ => return "glab CLI error loading CI status" }
+        return if !gout.stdout.trim().is_empty() { gout.stdout.trim() } else { gout.stderr.trim() }
+    }
     let cmd = std.sys.command("gh")
     cmd.args.push("pr")
+    cmd.args.push("checks")
+    cmd.args.push(num.trim())
+    if !repo_path.trim().is_empty() { cmd.cwd = repo_path.trim() }
+    let out = std.sys.Process.run_status(cmd) catch { _ => return "gh CLI error loading checks for PR #${num}" }
+    if !out.stdout.trim().is_empty() { out.stdout.trim() } else { out.stderr.trim() }
+}
+
+/// Load unified diff patch for a PR (`gh pr diff`) or MR (`glab mr diff`).
+pub fn GitEngine.pr_diff(g: GitEngine, repo_path: str, num: str) -> str needs { std.sys.Process } {
+    if g.remote_host(repo_path).contains("gitlab") {
+        let gcmd = std.sys.command("glab")
+        gcmd.args.push("mr")
+        gcmd.args.push("diff")
+        gcmd.args.push(num.trim())
+        if !repo_path.trim().is_empty() { gcmd.cwd = repo_path.trim() }
+        let gout = std.sys.Process.run_status(gcmd) catch { _ => return "glab CLI error loading diff for MR !${num}" }
+        return if !gout.stdout.trim().is_empty() { gout.stdout.trim() } else { gout.stderr.trim() }
+    }
+    let cmd = std.sys.command("gh")
+    cmd.args.push("pr")
+    cmd.args.push("diff")
+    cmd.args.push(num.trim())
+    if !repo_path.trim().is_empty() { cmd.cwd = repo_path.trim() }
+    let out = std.sys.Process.run_status(cmd) catch { _ => return "gh CLI error loading diff for PR #${num}" }
+    if !out.stdout.trim().is_empty() { out.stdout.trim() } else { out.stderr.trim() }
+}
+
+/// Check out a pull/merge request branch locally via `gh pr checkout` or `glab mr checkout`.
+pub fn GitEngine.pr_checkout(g: GitEngine, repo_path: str, num: str) -> str needs { std.sys.Process } {
+    let is_gl = g.remote_host(repo_path).contains("gitlab")
+    let cmd = std.sys.command(if is_gl { "glab" } else { "gh" })
+    cmd.args.push(if is_gl { "mr" } else { "pr" })
     cmd.args.push("checkout")
     cmd.args.push(num.trim())
     if !repo_path.trim().is_empty() { cmd.cwd = repo_path.trim() }
     let out = std.sys.Process.run_status(cmd) catch { e => return "checkout failed: $e" }
     let code: u8 = match out.status { .Code { code } => code, _ => 255u8 }
-    if code == 0 { "Checked out PR #${num}" } else { "checkout failed: ${out.stderr.trim()}" }
+    if code == 0 {
+        if is_gl { "Checked out MR !${num}" } else { "Checked out PR #${num}" }
+    } else {
+        "checkout failed: ${out.stderr.trim()}"
+    }
 }
 
-/// Merge a pull request via `gh pr merge` (`squash`, `merge`, or `rebase`).
-pub fn GitEngine.pr_merge(_g: GitEngine, repo_path: str, num: str, method: str) -> str needs { std.sys.Process } {
-    let flag = if method == "rebase" { "--rebase" } else if method == "merge" { "--merge" } else { "--squash" }
-    let cmd = std.sys.command("gh")
-    cmd.args.push("pr")
+/// Merge a pull/merge request via `gh pr merge` or `glab mr merge`.
+pub fn GitEngine.pr_merge(g: GitEngine, repo_path: str, num: str, method: str) -> str needs { std.sys.Process } {
+    let is_gl = g.remote_host(repo_path).contains("gitlab")
+    let cmd = std.sys.command(if is_gl { "glab" } else { "gh" })
+    cmd.args.push(if is_gl { "mr" } else { "pr" })
     cmd.args.push("merge")
     cmd.args.push(num.trim())
-    cmd.args.push(flag)
+    if is_gl {
+        if method == "squash" { cmd.args.push("--squash") } else if method == "rebase" { cmd.args.push("--rebase") }
+        cmd.args.push("--yes")
+    } else {
+        let flag = if method == "rebase" { "--rebase" } else if method == "merge" { "--merge" } else { "--squash" }
+        cmd.args.push(flag)
+    }
     if !repo_path.trim().is_empty() { cmd.cwd = repo_path.trim() }
     let out = std.sys.Process.run_status(cmd) catch { e => return "merge failed: $e" }
     let code: u8 = match out.status { .Code { code } => code, _ => 255u8 }
-    if code == 0 { "Merged PR #${num} (${method})" } else { "merge failed: ${out.stderr.trim()}" }
+    if code == 0 {
+        if is_gl { "Merged MR !${num} (${method})" } else { "Merged PR #${num} (${method})" }
+    } else {
+        "merge failed: ${out.stderr.trim()}"
+    }
 }

@@ -216,6 +216,7 @@ pub enum ActiveModal {
     RenameSession
     TerminalURLs
     ThemePicker
+    RemoteBridge
 }
 
 /// Continuous mouse-drawn stroke segment on Studio Paint canvas.
@@ -366,6 +367,8 @@ pub enum PendingAction {
     SshTestProfile
     SshDisconnectWs
     SshRefreshRemoteFiles
+    RefreshRemoteStatus
+    RefreshWorkspaceDecks
     SftpMkdir { name: str }
     SftpRename { old_path: str, new_name: str }
     SftpUpload
@@ -976,6 +979,8 @@ pub enum Msg {
     ShowGitBlame { rel_path: str }
     ShowFileHistory { rel_path: str }
     SshRefreshRemoteFiles
+    RefreshRemoteStatus
+    CopyRemotePairingUrl
     SftpBeginMkdir
     SftpBeginRename { remote_path: str, cur_name: str }
     SftpSetNameDraft { value: str }
@@ -1544,6 +1549,8 @@ pub struct AppState {
     branch_query: str = ""
     custom_cmd_draft: str = ""
     browser_url_draft: str = "http://127.0.0.1:3000"
+    remote_status: forge_ade_blood.core.remote.RemoteBridgeStatus = forge_ade_blood.core.remote.RemoteBridgeStatus {}
+    workspace_decks: Vec<str> = []
 }
 
 pub fn AppState.new(move eng: forge_ade_blood.core.engine.ForgeEngine) -> AppState {

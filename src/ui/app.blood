@@ -1157,6 +1157,13 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.pending = .ShowFileHistory { rel_path }
         }
         .SshRefreshRemoteFiles => s.pending = .SshRefreshRemoteFiles,
+        .RefreshRemoteStatus => s.pending = .RefreshRemoteStatus,
+        .CopyRemotePairingUrl => {
+            let url = s.remote_status.pairing_url()
+            s.pending_clipboard_text = url
+            s.toast_message = "Copied pairing URL"
+            s.toast_tone = .Info
+        }
         .SftpBeginMkdir => {
             s.sftp_mode = "mkdir"
             s.sftp_name_draft = ""
@@ -1737,6 +1744,9 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                     s.ssh_draft_jump = p0.proxy_jump.clone()
                 }
                 s.pending = .SshCheckKeyPath
+            }
+            if modal == .RemoteBridge {
+                s.pending = .RefreshRemoteStatus
             }
         }
         .ToggleOpenUiSource { block_id } => {
@@ -2576,6 +2586,8 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                     s.pending = .RefreshGit
                 } else if s.right_drawer_tab == .Files && !s.eng.workspace_files_loaded && !s.eng.workspace_root.trim().is_empty() {
                     s.pending = .SwitchWorkspace { dir: s.eng.workspace_root.clone() }
+                } else if s.right_drawer_tab == .Deck {
+                    s.pending = .RefreshWorkspaceDecks
                 }
             }
         }
@@ -2591,6 +2603,8 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
             if tab == .Changes || tab == .Git {
                 s.pending = .RefreshGit
+            } else if tab == .Deck {
+                s.pending = .RefreshWorkspaceDecks
             } else if tab == .Terminal {
                 // Never mirror the same zsh PTY simultaneously in Bottom Dock AND Right Drawer!
                 if s.mode == .Editor && s.show_terminal {
@@ -6854,6 +6868,13 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             let home = std.sys.Env.var("HOME") ?? ""
             refresh_ssh_remote_files(mut s, home)
         }
+        .RefreshRemoteStatus => {
+            let seed = s.frame_now_ns + s.eng.workspace_root.len()
+            s.remote_status = forge_ade_blood.core.remote.inspect_remote_status(s.eng.workspace_root, 7890, seed)
+        }
+        .RefreshWorkspaceDecks => {
+            s.workspace_decks = forge_ade_blood.ui.deck_viewer.scan_workspace_decks(s.eng.workspace_root)
+        }
         .SftpMkdir { name } => {
             let home = std.sys.Env.var("HOME") ?? ""
             if active_ssh_profile_and_dir(s) is .Some((sp, dir)) {
@@ -7873,6 +7894,13 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
         } else if vname == "settings-automations" {
             app_state.mode = .Settings
             app_state.settings_section = .Automations
+        } else if vname == "automations" {
+            app_state.mode = .Agent
+            app_state.agent_pane = .Automations
+        } else if vname == "modal-remote" {
+            app_state.mode = .Agent
+            app_state.active_modal = .RemoteBridge
+            app_state.remote_status = forge_ade_blood.core.remote.inspect_remote_status(app_state.eng.workspace_root, 7890, 424242)
         } else if vname == "modal-ssh" {
             app_state.mode = .Agent
             app_state.active_modal = .SshHosts

@@ -1223,20 +1223,7 @@ pub fn draw_right_drawer(
                     }
                 }
                 .Deck => {
-                    v.scroll("rd-deck", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.all(10.0) }) { mut v =>
-                        v.text("rddeck-h", "DECK & MOTION", st_eyebrow)
-                        v.text("rddeck-d", "Studio slides, HTML decks, and motion artifacts for this workspace.", st_muted)
-                        chip_btn(mut v, "rddeck-go", "Open in Studio Canvas", "", true, pal, Msg.SetMode { mode: .Studio })
-                        for ai in 0..s.eng.studio.assets.len() {
-                            let asset = s.eng.studio.assets[ai]
-                            if asset.kind != "html" && asset.kind != "deck" && asset.kind != "slides" { continue }
-                            v.row("rddeck-$ai", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_card }) { mut v =>
-                                v.on_click(Msg.SelectStudioAsset { index: ai })
-                                v.text("rddeck-n-$ai", asset.name, st_text)
-                                v.text("rddeck-k-$ai", asset.kind, st_muted)
-                            }
-                        }
-                    }
+                    forge_ade_blood.ui.deck_viewer.draw_deck_viewer(s, mut v, pal, s.workspace_decks)
                 }
                 .Bot => {
                     draw_bots_right_inspector(s, mut v, pal)

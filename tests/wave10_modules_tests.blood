@@ -1,0 +1,80 @@
+namespace forge_ade_blood.tests.wave10_modules
+
+test "deck and motion file detection matches exact Go extensions" {
+    assert forge_ade_blood.ui.deck_viewer.is_deck_or_motion_file("deck.html")
+    assert forge_ade_blood.ui.deck_viewer.is_deck_or_motion_file("/tmp/demo/Motion.HTML")
+    assert forge_ade_blood.ui.deck_viewer.is_deck_or_motion_file("q4.deck.html")
+    assert forge_ade_blood.ui.deck_viewer.is_deck_or_motion_file("intro.motion.html")
+    assert forge_ade_blood.ui.deck_viewer.is_deck_or_motion_file("clip.mp4")
+    assert forge_ade_blood.ui.deck_viewer.is_deck_or_motion_file("slides.pptx")
+    assert !forge_ade_blood.ui.deck_viewer.is_deck_or_motion_file("index.html")
+    assert !forge_ade_blood.ui.deck_viewer.is_deck_or_motion_file("main.blood")
+}
+
+test "remote pairing code and URL preference order" {
+    let c1 = forge_ade_blood.core.remote.format_pairing_code(42)
+    let c2 = forge_ade_blood.core.remote.format_pairing_code(42)
+    let c3 = forge_ade_blood.core.remote.format_pairing_code(43)
+    assert c1.len() == 6
+    assert c1 == c2
+    assert c1 != c3
+
+    let st = forge_ade_blood.core.remote.RemoteBridgeStatus {
+        running: false,
+        port: 7890,
+        lan_ip: "192.168.1.20",
+        tailscale_ip: "100.64.0.9",
+        pairing_token: c1.clone(),
+    }
+    assert st.pairing_url() == "http://100.64.0.9:7890/?pair=${c1}"
+    let st_lan = forge_ade_blood.core.remote.RemoteBridgeStatus {
+        running: false,
+        port: 7890,
+        lan_ip: "192.168.1.20",
+        tailscale_ip: "",
+        pairing_token: c1.clone(),
+    }
+    assert st_lan.pairing_url() == "http://192.168.1.20:7890/?pair=${c1}"
+    let st_lo = forge_ade_blood.core.remote.RemoteBridgeStatus {
+        running: false,
+        port: 7890,
+        pairing_token: c1.clone(),
+    }
+    assert st_lo.pairing_url() == "http://127.0.0.1:7890/?pair=${c1}"
+}
+
+test "lsp message framing, server mapping, encoders, and parsers" {
+    let body = "{\"jsonrpc\":\"2.0\"}"
+    let framed = forge_ade_blood.core.lsp.frame_message(body)
+    assert framed == "Content-Length: ${body.len()}\r\n\r\n${body}"
+    assert forge_ade_blood.core.lsp.server_for_path("main.go") == "gopls"
+    assert forge_ade_blood.core.lsp.server_for_path("lib.rs") == "rust-analyzer"
+    assert forge_ade_blood.core.lsp.server_for_path("app.tsx") == "typescript-language-server"
+    assert forge_ade_blood.core.lsp.server_for_path("x.py") == "pyright-langserver"
+    assert forge_ade_blood.core.lsp.server_for_path("bridge.m") == "clangd"
+    assert forge_ade_blood.core.lsp.server_for_path("a.blood") == "blood-lsp"
+    assert forge_ade_blood.core.lsp.server_for_path("notes.txt") == ""
+
+    let init_j = forge_ade_blood.core.lsp.encode_initialize(1, "file:///repo")
+    assert init_j.contains("\"method\":\"initialize\"")
+    let def_j = forge_ade_blood.core.lsp.encode_definition(2, "file:///a.go", 4, 9)
+    assert def_j.contains("\"textDocument/definition\"")
+    let hov_j = forge_ade_blood.core.lsp.encode_hover(3, "file:///a.go", 4, 9)
+    assert hov_j.contains("\"textDocument/hover\"")
+    let ren_j = forge_ade_blood.core.lsp.encode_rename(4, "file:///a.go", 4, 9, "newSym")
+    assert ren_j.contains("\"newName\":\"newSym\"")
+
+    let diag_json = "{\"params\":{\"diagnostics\":[{\"range\":{\"start\":{\"line\":3,\"character\":7}},\"severity\":1,\"source\":\"gopls\",\"message\":\"undefined foo\"},{\"range\":{\"start\":{\"line\":8,\"character\":1}},\"severity\":2,\"message\":\"unused bar\"}]}}"
+    let diags = forge_ade_blood.core.lsp.parse_diagnostics(diag_json)
+    assert diags.len() == 2
+    assert diags[0].line == 3 && diags[0].character == 7 && diags[0].severity == .Error && diags[0].source == "gopls"
+    assert diags[1].severity == .Warning && diags[1].message == "unused bar"
+
+    let loc_single = "{\"result\":{\"uri\":\"file:///b.go\",\"range\":{\"start\":{\"line\":12,\"character\":2}}}}"
+    let ls = forge_ade_blood.core.lsp.parse_locations(loc_single)
+    assert ls.len() == 1 && ls[0].uri == "file:///b.go" && ls[0].line == 12
+
+    let loc_arr = "{\"result\":[{\"uri\":\"file:///c.go\",\"range\":{\"start\":{\"line\":1,\"character\":0}}},{\"uri\":\"file:///d.go\",\"range\":{\"start\":{\"line\":9,\"character\":4}}}]}"
+    let la = forge_ade_blood.core.lsp.parse_locations(loc_arr)
+    assert la.len() == 2 && la[1].uri == "file:///d.go" && la[1].character == 4
+}

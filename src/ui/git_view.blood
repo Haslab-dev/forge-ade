@@ -54,6 +54,7 @@ pub fn draw_git_surface(
 
     let br_name = if s.eng.git_status.branch.is_empty() { "main" } else { s.eng.git_status.branch.clone() }
     let remote_lbl = if s.git_remote_host.is_empty() { "origin" } else { s.git_remote_host.clone() }
+    let is_gitlab = forge_ade_blood.rakit.permission.to_lower_ascii(remote_lbl).contains("gitlab")
     let graph_palette: [u32; 10] = [
         pal.graph_0, pal.graph_1, pal.graph_2, pal.graph_3, pal.graph_4,
         pal.graph_5, pal.graph_6, pal.graph_7, pal.graph_8, pal.graph_9,
@@ -89,7 +90,6 @@ pub fn draw_git_surface(
                 }
                 v.rect("git-tb-sep", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 16.0 }, style: st_sep })
                 // 5 Clean Sub-Tabs (`Changes (N) | History | Branches | Pull Requests | Worktrees`)
-                let is_gitlab = forge_ade_blood.rakit.permission.to_lower_ascii(remote_lbl).contains("gitlab")
                 chip_btn(mut v, "gt-chg", "Changes (${s.eng.git_status.files.len()})", "", s.git_tab == .Changes, pal, Msg.SetGitTab { tab: .Changes })
                 chip_btn(mut v, "gt-his", "History", "", s.git_tab == .History, pal, Msg.SetGitTab { tab: .History })
                 chip_btn(mut v, "gt-br", "Branches", "", s.git_tab == .Branches, pal, Msg.SetGitTab { tab: .Branches })
@@ -596,8 +596,9 @@ pub fn draw_git_surface(
                                 chip_btn(mut v, "gpr-all", "All", "", s.git_pr_filter == "all", pal, Msg.SetGitPrFilter { state: "all" })
                             }
                             v.row("gpr-br", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                                primary_btn(mut v, "gpr-new", if s.git_pr_create_open { "Hide Form" } else { "+ New PR" }, "", pal, Msg.ToggleGitPrCreate)
-                                chip_tabler_btn(s, mut v, "gpr-ref", "Load PRs (gh)", "Refresh", false, pal, Msg.SetGitPrFilter { state: s.git_pr_filter.clone() })
+                                let pr_cli_lbl = if is_gitlab { "MR" } else { "PR" }
+                                primary_btn(mut v, "gpr-new", if s.git_pr_create_open { "Hide Form" } else { "+ New ${pr_cli_lbl}" }, "", pal, Msg.ToggleGitPrCreate)
+                                chip_tabler_btn(s, mut v, "gpr-ref", if is_gitlab { "Load MRs (glab)" } else { "Load PRs (gh)" }, "Refresh", false, pal, Msg.SetGitPrFilter { state: s.git_pr_filter.clone() })
                             }
                         }
                         if s.git_pr_create_open {
@@ -618,7 +619,7 @@ pub fn draw_git_surface(
                         v.row("git-pr-split", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
                             v.scroll("git-pr-list", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: st_scroll }) { mut v =>
                                 if s.git_prs_lines.is_empty() {
-                                    v.text("gpr-empty", "No pull requests loaded yet. Click 'Load PRs (gh)' above to query GitHub CLI.", st_muted)
+                                    v.text("gpr-empty", if is_gitlab { "No merge requests loaded yet. Click 'Load MRs (glab)' above to query GitLab CLI." } else { "No pull requests loaded yet. Click 'Load PRs (gh)' above to query GitHub CLI." }, st_muted)
                                 } else {
                                     for pi in 0..s.git_prs_lines.len() {
                                         let (num, st_pr, title, head, url) = forge_ade_blood.core.git.parse_pr_row(s.git_prs_lines[pi])
@@ -663,7 +664,7 @@ pub fn draw_git_surface(
                                         chip_btn(mut v, "gpr-mmg", "Merge", "", false, pal, Msg.GitPrMerge { num: s.git_pr_selected_num.clone(), method: "merge" })
                                         chip_btn(mut v, "gpr-mrb", "Rebase", "", false, pal, Msg.GitPrMerge { num: s.git_pr_selected_num.clone(), method: "rebase" })
                                     }
-                                    v.scroll("gpr-dbody", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+                                    v.scroll("gpr-dbody", ui.Box { w: .Fill, h: .Fill, gap: 2.0, style: st_scroll }) { mut v =>
                                         let di: u64 = 0
                                         for dln in s.git_pr_detail_text.lines() {
                                             v.text("gpr-dl-$di", dln, st_muted)
