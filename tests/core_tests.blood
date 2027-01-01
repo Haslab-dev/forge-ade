@@ -396,7 +396,7 @@ test "anthropic request encoding and response parsing" {
         ],
         512,
     )
-    assert req.contains("\"system\":\"Be concise.\"")
+    assert req.contains("\"system\":[{\"type\":\"text\",\"text\":\"Be concise.\",\"cache_control\":{\"type\":\"ephemeral\"}}]")
     assert req.contains("\"max_tokens\":512")
     let resp = forge_ade_blood.rakit.llm.parse_anthropic_response(
         "{\"model\":\"claude-sonnet-4\",\"content\":[{\"type\":\"text\",\"text\":\"Hello!\"}],\"usage\":{\"input_tokens\":10,\"output_tokens\":4},\"stop_reason\":\"end_turn\"}",

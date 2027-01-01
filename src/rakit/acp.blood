@@ -550,7 +550,7 @@ pub fn AcpManager.load(mut m: AcpManager) needs { std.sys.Env, std.sys.Fs, std.s
                     let usage = match u_res { .Ok(v) => v, .Err(_) => AcpUsage {} }
                     let st = it.str_or("status", "idle") catch { _ => "idle" }
                     let norm_st = if st == "running" || st == "waiting_permission" { "idle" } else { st }
-                    if kept.len() < 30 {
+                    if kept.len() < 200 {
                         kept.push(AcpSession {
                             id,
                             title,
@@ -751,6 +751,33 @@ pub fn parse_stream_json(raw: str) -> AcpTurnResult {
                 res.ok = false
                 res.error_msg = if !rt.is_empty() { rt } else { "ACP command returned error" }
             }
+        } else if ev == "item.completed" {
+            if (cur.opt_field("item") catch { _ => .None }) is .Some(it) {
+                let itype = it.str_or("type", "") catch { _ => "" }
+                if itype == "agent_message" || itype == "message" || itype.is_empty() {
+                    let tx = it.str_or("text", "") catch { _ => "" }
+                    if !tx.is_empty() {
+                        if !text_acc.is_empty() { text_acc.push("\n") }
+                        text_acc.push(tx)
+                    }
+                } else if itype == "reasoning" {
+                    let th = it.str_or("text", "") catch { _ => "" }
+                    if !th.is_empty() { think_acc.push(th) }
+                } else if itype == "command_execution" || itype == "mcp_tool_call" || itype == "file_change" {
+                    let tid = it.str_or("id", "codex-${res.tool_calls.len()}") catch { _ => "codex-${res.tool_calls.len()}" }
+                    let cmd_s = it.str_or("command", it.str_or("tool", itype.clone()) catch { _ => itype.clone() }) catch { _ => itype.clone() }
+                    let out_s = it.str_or("aggregated_output", "") catch { _ => "" }
+                    let st = it.str_or("status", "completed") catch { _ => "completed" }
+                    upsert_tool(mut res, AcpToolCall { id: tid, name: itype, title: cmd_s, status: st, output_preview: out_s })
+                }
+            }
+        } else if ev == "turn.completed" {
+            if (cur.opt_field("usage") catch { _ => .None }) is .Some(uc) {
+                res.usage.input_tokens = uc.u64_or("input_tokens", res.usage.input_tokens) catch { _ => res.usage.input_tokens }
+                res.usage.output_tokens = uc.u64_or("output_tokens", res.usage.output_tokens) catch { _ => res.usage.output_tokens }
+                res.usage.cached_tokens = uc.u64_or("cached_input_tokens", res.usage.cached_tokens) catch { _ => res.usage.cached_tokens }
+                res.usage.total_tokens = res.usage.input_tokens + res.usage.output_tokens
+            }
         } else if ev == "error" {
             res.ok = false
             res.error_msg = cur.str_or("message", cur.str_or("error", "ACP error") catch { _ => "ACP error" }) catch { _ => "ACP error" }
@@ -811,14 +838,38 @@ pub fn AcpManager.run_prompt(
         if m.permission_mode == "full" {
             cmd_str.push(" --auto")
         }
+        if !model.trim().is_empty() && !model.contains(" ") {
+            cmd_str.push(" -m ${shell_escape_arg(model.trim())}")
+        }
         if !remote_session_id.trim().is_empty() {
             cmd_str.push(" --session ${shell_escape_arg(remote_session_id.trim())}")
         }
         cmd_str.push(" ${shell_escape_arg(prompt)}")
     } else if prof.protocol == "claude-stream" {
         cmd_str = "cd ${shell_escape_arg(work_dir)} && ${shell_escape_arg(prof.resolved_path)} -p ${shell_escape_arg(prompt)} --output-format stream-json"
+        if m.permission_mode == "full" { cmd_str.push(" --dangerously-skip-permissions") }
+        if !model.trim().is_empty() && !model.contains(" ") {
+            cmd_str.push(" --model ${shell_escape_arg(model.trim())}")
+        }
+        if eff == "low" || eff == "medium" || eff == "high" {
+            cmd_str.push(" --effort ${eff}")
+        }
         if !remote_session_id.trim().is_empty() {
             cmd_str.push(" --resume ${shell_escape_arg(remote_session_id.trim())}")
+        }
+    } else if prof.protocol == "codex-json" {
+        cmd_str = "cd ${shell_escape_arg(work_dir)} && ${shell_escape_arg(prof.resolved_path)} exec --json"
+        if !model.trim().is_empty() && !model.contains(" ") {
+            cmd_str.push(" -m ${shell_escape_arg(model.trim())}")
+        }
+        if eff == "low" || eff == "medium" || eff == "high" {
+            cmd_str.push(" -c model_reasoning_effort=${eff}")
+        }
+        cmd_str.push(" ${shell_escape_arg(prompt)}")
+    } else if prof.id.contains("gemini") || prof.executable.contains("gemini") {
+        cmd_str = "cd ${shell_escape_arg(work_dir)} && ${shell_escape_arg(prof.resolved_path)} -p ${shell_escape_arg(prompt)}"
+        if !model.trim().is_empty() && !model.contains(" ") {
+            cmd_str.push(" --model ${shell_escape_arg(model.trim())}")
         }
     } else {
         cmd_str = "cd ${shell_escape_arg(work_dir)} && ${shell_escape_arg(prof.resolved_path)} ${shell_escape_arg(prompt)}"
@@ -926,6 +977,9 @@ priv fn AcpManager.prompt_command(
     } else if prof.protocol == "opencode-json" {
         cmd_str = "cd ${shell_escape_arg(work_dir)} && ${shell_escape_arg(prof.resolved_path)} run --format json"
         if m.permission_mode == "full" { cmd_str.push(" --auto") }
+        if !model.trim().is_empty() && !model.contains(" ") {
+            cmd_str.push(" -m ${shell_escape_arg(model.trim())}")
+        }
         if !remote_session_id.trim().is_empty() {
             cmd_str.push(" --session ${shell_escape_arg(remote_session_id.trim())}")
         }
@@ -933,13 +987,29 @@ priv fn AcpManager.prompt_command(
     } else if prof.protocol == "claude-stream" {
         cmd_str = "cd ${shell_escape_arg(work_dir)} && ${shell_escape_arg(prof.resolved_path)} -p ${shell_escape_arg(prompt)} --output-format stream-json --verbose --include-partial-messages"
         if m.permission_mode == "full" { cmd_str.push(" --dangerously-skip-permissions") }
+        if !model.trim().is_empty() && !model.contains(" ") {
+            cmd_str.push(" --model ${shell_escape_arg(model.trim())}")
+        }
+        if eff == "low" || eff == "medium" || eff == "high" {
+            cmd_str.push(" --effort ${eff}")
+        }
         if !remote_session_id.trim().is_empty() {
             cmd_str.push(" --resume ${shell_escape_arg(remote_session_id.trim())}")
         }
     } else if prof.protocol == "codex-json" {
-        cmd_str = "cd ${shell_escape_arg(work_dir)} && ${shell_escape_arg(prof.resolved_path)} exec --json ${shell_escape_arg(prompt)}"
+        cmd_str = "cd ${shell_escape_arg(work_dir)} && ${shell_escape_arg(prof.resolved_path)} exec --json"
+        if !model.trim().is_empty() && !model.contains(" ") {
+            cmd_str.push(" -m ${shell_escape_arg(model.trim())}")
+        }
+        if eff == "low" || eff == "medium" || eff == "high" {
+            cmd_str.push(" -c model_reasoning_effort=${eff}")
+        }
+        cmd_str.push(" ${shell_escape_arg(prompt)}")
     } else if prof.id.contains("gemini") || prof.executable.contains("gemini") {
         cmd_str = "cd ${shell_escape_arg(work_dir)} && ${shell_escape_arg(prof.resolved_path)} --acp -p ${shell_escape_arg(prompt)}"
+        if !model.trim().is_empty() && !model.contains(" ") {
+            cmd_str.push(" --model ${shell_escape_arg(model.trim())}")
+        }
     } else {
         cmd_str = "cd ${shell_escape_arg(work_dir)} && ${shell_escape_arg(prof.resolved_path)} ${shell_escape_arg(prompt)}"
     }
@@ -1295,4 +1365,136 @@ pub fn AcpManager.probe_jsonrpc_handshake(
     let msg = "unexpected JSON-RPC reply"
     m.last_handshake = msg.clone()
     AcpHandshakeResult { ok: false, raw_preview: line, error_msg: msg }
+}
+
+/// Execute a prompt over full-duplex JSON-RPC 2.0 stdio transport (`initialize` ->
+/// `session/new` -> `session/prompt`), auto-responding to `session/request_permission`
+/// according to `m.permission_mode` and `check_destructive_action`.
+/// Falls back cleanly to `run_prompt` when the driver does not speak JSON-RPC `--acp`.
+pub fn AcpManager.run_jsonrpc_prompt(
+    mut m: AcpManager,
+    driver_id: str,
+    cwd: str,
+    prompt: str,
+    model: str,
+    effort: str,
+    remote_session_id: str,
+    mcp_servers_json: str = "[]",
+) -> AcpTurnResult needs { std.sys.Fs, std.sys.Process } {
+    let safety = check_destructive_action(cwd, "acp.prompt", prompt, "", m.safety_whitelist)
+    if safety.blocked && m.permission_mode != "yolo" {
+        return AcpTurnResult { ok: false, error_msg: safety.reason }
+    }
+    let .Some(prof) = m.find_profile(driver_id) else {
+        return AcpTurnResult { ok: false, error_msg: "ACP driver '${driver_id}' not found" }
+    }
+    if !prof.installed || prof.resolved_path.is_empty() {
+        return AcpTurnResult { ok: false, error_msg: "ACP CLI '${prof.executable}' is not installed" }
+    }
+    let cmd = std.sys.command(prof.resolved_path.clone())
+    let did_l = forge_ade_blood.rakit.permission.to_lower_ascii(prof.id)
+    if did_l == "claude" || did_l == "gemini" || did_l == "opencode" || did_l == "grok" {
+        cmd.args.push("--acp")
+    } else if prof.protocol == "jsonrpc" {
+        cmd.args.push("acp")
+    } else {
+        return m.run_prompt(driver_id, cwd, prompt, model, effort, remote_session_id)
+    }
+    if !cwd.trim().is_empty() {
+        cmd.cwd = cwd.trim()
+    }
+    let opts = std.sys.SpawnOptions {
+        stdin: .Pipe,
+        stdout: .Capture,
+        stderr: .Capture,
+        own_group: true,
+        reset_sigpipe: true,
+        detached: false,
+    }
+    let child = std.sys.spawn_io(cmd, opts) catch {
+        _ => return m.run_prompt(driver_id, cwd, prompt, model, effort, remote_session_id)
+    }
+    let init_bytes = std.bytes.of_str("${encode_initialize_request(1)}\n")
+    child.write_all(init_bytes.view_of()) catch {
+        _ => {
+            child.abort()
+            return m.run_prompt(driver_id, cwd, prompt, model, effort, remote_session_id)
+        }
+    }
+    let read_buf = std.bytes.Bytes.new()
+    let _ = child.read_stdout_within(mut read_buf, 3_000_000_000u64) catch { _ => 0u64 }
+    let init_raw = read_buf.to_str() catch { _ => "" }
+    if !init_raw.contains("\"jsonrpc\"") {
+        child.abort()
+        return m.run_prompt(driver_id, cwd, prompt, model, effort, remote_session_id)
+    }
+    let snew_req = encode_session_new_request_with_mcp(2, cwd, mcp_servers_json)
+    let snew_bytes = std.bytes.of_str("${snew_req}\n")
+    child.write_all(snew_bytes.view_of()) catch {
+        _ => {
+            child.abort()
+            return AcpTurnResult { ok: false, error_msg: "failed to send session/new" }
+        }
+    }
+    let res = AcpTurnResult { ok: true, remote_session_id: remote_session_id.clone() }
+    let sent_prompt = false
+    let buf2 = std.bytes.Bytes.new()
+    loop (poll: u64 = 0) {
+        if poll >= 240 { break }
+        buf2.clear()
+        let n = child.read_stdout_within(mut buf2, 500_000_000u64) catch { _ => 0u64 }
+        if n == 0 && !sent_prompt && poll > 8 { break }
+        let chunk = buf2.to_str() catch { _ => "" }
+        let done = false
+        for ln in chunk.split("\n") {
+            let tr = ln.trim()
+            if !tr.starts_with("{") { continue }
+            res.raw_lines += 1
+            let ev = parse_jsonrpc_line(tr)
+            if ev.kind == .SessionCreated && !ev.session_id.is_empty() {
+                res.remote_session_id = ev.session_id.clone()
+                if !sent_prompt {
+                    let preq = encode_session_prompt_request(3, ev.session_id, prompt)
+                    let pb = std.bytes.of_str("${preq}\n")
+                    child.write_all(pb.view_of()) catch { _ => { done = true } }
+                    sent_prompt = true
+                }
+            } else if ev.kind == .MessageChunk {
+                res.text.push(ev.text)
+            } else if ev.kind == .ThoughtChunk {
+                res.thinking.push(ev.text)
+            } else if ev.kind == .ToolCall {
+                upsert_tool(mut res, AcpToolCall { id: ev.tool_call_id, name: ev.tool_name.clone(), title: ev.tool_name, status: ev.status })
+            } else if ev.kind == .ToolCallUpdate {
+                upsert_tool(mut res, AcpToolCall { id: ev.tool_call_id, name: ev.tool_name.clone(), title: ev.tool_name, status: ev.status, output_preview: ev.text })
+            } else if ev.kind == .PermissionRequest {
+                let pv = check_destructive_action(cwd, ev.tool_name, ev.text, "", m.safety_whitelist)
+                let allow = !pv.blocked && (m.permission_mode == "full" || m.permission_mode == "yolo")
+                let resp_j = encode_permission_response(ev.req_id, if allow { "allow_once" } else { "reject_once" }, !allow)
+                let rb = std.bytes.of_str("${resp_j}\n")
+                child.write_all(rb.view_of()) catch { _ => {} }
+                if !allow {
+                    m.pending_perms.push(AcpPendingPerm { request_id: "${ev.req_id}", session_id: ev.session_id, tool: ev.tool_name, reason: pv.reason })
+                }
+            } else if ev.kind == .ElicitationRequest {
+                let er = encode_elicitation_response(ev.req_id, "decline", "{}")
+                let eb = std.bytes.of_str("${er}\n")
+                child.write_all(eb.view_of()) catch { _ => {} }
+            } else if ev.kind == .TurnCompleted {
+                if ev.cost_micro_usd > 0 { res.usage.cost_micro_usd = ev.cost_micro_usd }
+                done = true
+            } else if ev.kind == .Error {
+                res.ok = false
+                res.error_msg = ev.text.clone()
+                done = true
+            }
+        }
+        if done { break }
+        continue(poll + 1)
+    }
+    child.abort()
+    res.text = res.text.trim()
+    res.thinking = res.thinking.trim()
+    m.last_status = if res.ok { "${prof.name}: ok (${res.raw_lines} rpc events)" } else { "${prof.name}: error" }
+    res
 }

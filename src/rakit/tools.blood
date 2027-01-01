@@ -204,6 +204,79 @@ priv fn Registry.register_core_tools(mut r: Registry) {
         side_effect_scope: "none",
         category: "meta",
     })
+    r.register(ToolSpec {
+        name: "multi_edit",
+        description: "Apply multiple exact text replacements atomically to a single file.",
+        parameters_json: "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"edits\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"old\":{\"type\":\"string\"},\"new\":{\"type\":\"string\"}},\"required\":[\"old\",\"new\"]}}},\"required\":[\"path\",\"edits\"]}",
+        cost: "medium",
+        destructive: true,
+        needs_approval: true,
+        side_effect_scope: "workspace",
+        category: "filesystem",
+    })
+    r.register(ToolSpec {
+        name: "git_diff",
+        description: "Show git diff for the workspace (optionally staged or scoped to one path).",
+        parameters_json: "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"staged\":{\"type\":\"boolean\"}}}",
+        cost: "cheap",
+        read_only: true,
+        side_effect_scope: "none",
+        category: "git",
+    })
+    r.register(ToolSpec {
+        name: "git_log",
+        description: "Show recent git commit history for the workspace.",
+        parameters_json: "{\"type\":\"object\",\"properties\":{\"limit\":{\"type\":\"integer\"},\"path\":{\"type\":\"string\"}}}",
+        cost: "cheap",
+        read_only: true,
+        side_effect_scope: "none",
+        category: "git",
+    })
+    r.register(ToolSpec {
+        name: "memory_read",
+        description: "Search or list persistent workspace/global agent memories.",
+        parameters_json: "{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"}}}",
+        cost: "cheap",
+        read_only: true,
+        side_effect_scope: "none",
+        category: "memory",
+    })
+    r.register(ToolSpec {
+        name: "memory_write",
+        description: "Save a durable memory entry across sessions (key, content, category, scope).",
+        parameters_json: "{\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"},\"category\":{\"type\":\"string\"},\"scope\":{\"type\":\"string\"}},\"required\":[\"key\",\"content\"]}",
+        cost: "cheap",
+        read_only: false,
+        side_effect_scope: "session",
+        category: "memory",
+    })
+    r.register(ToolSpec {
+        name: "load_skill",
+        description: "Load the full instructions for a named skill from <available_skills>.",
+        parameters_json: "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"}},\"required\":[\"name\"]}",
+        cost: "cheap",
+        read_only: true,
+        side_effect_scope: "none",
+        category: "skills",
+    })
+    r.register(ToolSpec {
+        name: "web_search",
+        description: "Search the web for documentation, APIs, or current facts.",
+        parameters_json: "{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"query\"]}",
+        cost: "moderate",
+        read_only: true,
+        side_effect_scope: "network",
+        category: "web",
+    })
+    r.register(ToolSpec {
+        name: "spawn_subagent",
+        description: "Delegate a focused subtask to a specialized child agent session (research, planning, coding, reviewer, testing).",
+        parameters_json: "{\"type\":\"object\",\"properties\":{\"role\":{\"type\":\"string\"},\"prompt\":{\"type\":\"string\"},\"title\":{\"type\":\"string\"}},\"required\":[\"prompt\"]}",
+        cost: "high",
+        read_only: false,
+        side_effect_scope: "session",
+        category: "orchestration",
+    })
 }
 
 priv fn Registry.register_legacy_aliases(mut r: Registry) {
@@ -223,6 +296,11 @@ priv fn Registry.register_legacy_aliases(mut r: Registry) {
     r.aliases.insert("rg", "search")
     r.aliases.insert("grep", "search")
     r.aliases.insert("ripgrep", "search")
+    r.aliases.insert("find", "glob")
+    r.aliases.insert("task", "spawn_subagent")
+    r.aliases.insert("subagent", "spawn_subagent")
+    r.aliases.insert("recall_memory", "memory_read")
+    r.aliases.insert("save_memory", "memory_write")
 }
 
 /// Resolve a tool name or legacy alias to its canonical name.
@@ -278,6 +356,15 @@ pub fn Registry.execute(
     if canon == "git_status" {
         return exec_git_status(workspace_dir)
     }
+    if canon == "git_diff" {
+        return exec_git_diff(args, workspace_dir)
+    }
+    if canon == "git_log" {
+        return exec_git_log(args, workspace_dir)
+    }
+    if canon == "multi_edit" {
+        return exec_multi_edit(args, workspace_dir)
+    }
     if canon == "web_fetch" {
         let u = args.lookup("url") ?? ""
         return match forge_ade_blood.rakit.tools_ext.web_fetch(u) {
@@ -313,7 +400,7 @@ pub fn Registry.execute(
     }
     if canon == "ask" {
         let q = args.lookup("question") ?? ""
-        return ToolOutput { tool: canon, output: "question pending user input: $q" }
+        return ToolOutput { tool: canon, output: "APPROVAL_REQUIRED: ASK:${q}" }
     }
     ToolOutput { tool: canon, output: "unknown tool: $tool_name", is_error: true }
 }
@@ -351,9 +438,19 @@ priv fn exec_read(args: Map<str, str>, workspace_dir: str) -> ToolOutput needs {
         lines.sort()
         return ToolOutput { tool: "read", output: std.text.join(lines, "\n") }
     }
-    let text = std.sys.Fs.read_text(target) catch {
+    let raw_bytes = std.sys.Fs.read(target) catch {
         std.sys.IoError { path, .. } => return ToolOutput { tool: "read", output: "read failed: $path", is_error: true },
-        std.Malformed { .. } => return ToolOutput { tool: "read", output: "read failed: invalid UTF-8 in $target", is_error: true },
+    }
+    let probe_len = if raw_bytes.len() < 4096 { raw_bytes.len() } else { 4096 }
+    let has_nul = false
+    for bi in 0..probe_len {
+        if raw_bytes.byte(bi) == 0u8 { has_nul = true; break }
+    }
+    if has_nul {
+        return ToolOutput { tool: "read", output: "[binary file: ${target} (${raw_bytes.len()} bytes)]", is_error: false }
+    }
+    let text = raw_bytes.to_str() catch {
+        _ => return ToolOutput { tool: "read", output: "read failed: invalid UTF-8 in $target", is_error: true },
     }
     let off_s = args.lookup("offset") ?? (args.lookup("start_line") ?? "")
     let lim_s = args.lookup("limit") ?? (args.lookup("max_lines") ?? "")
@@ -370,9 +467,16 @@ priv fn exec_read(args: Map<str, str>, workspace_dir: str) -> ToolOutput needs {
             }
             idx += 1
         }
-        return ToolOutput { tool: "read", output: forge_ade_blood.core.fsutil.clip_utf8(std.text.join(out_lines, "\n"), 65536) }
+        let joined = std.text.join(out_lines, "\n")
+        if joined.len() > 65536 {
+            return ToolOutput { tool: "read", output: "${forge_ade_blood.core.fsutil.clip_utf8(joined, 65536)}\n[truncated: showing 65536 of ${joined.len()} bytes — use offset/limit]" }
+        }
+        return ToolOutput { tool: "read", output: joined }
     }
-    ToolOutput { tool: "read", output: forge_ade_blood.core.fsutil.clip_utf8(text, 65536) }
+    if text.len() > 65536 {
+        return ToolOutput { tool: "read", output: "${forge_ade_blood.core.fsutil.clip_utf8(text, 65536)}\n[truncated: showing 65536 of ${text.len()} bytes — use offset/limit]" }
+    }
+    ToolOutput { tool: "read", output: text }
 }
 
 priv fn exec_write(args: Map<str, str>, workspace_dir: str) -> ToolOutput needs { std.sys.Fs } {
@@ -460,16 +564,96 @@ priv fn exec_bash(args: Map<str, str>, workspace_dir: str) -> ToolOutput needs {
     ToolOutput { tool: "bash", output: forge_ade_blood.core.fsutil.clip_utf8(combined, 65536), is_error: is_err }
 }
 
-priv fn exec_search(args: Map<str, str>, workspace_dir: str) -> ToolOutput needs { std.sys.Fs } {
+priv fn exec_multi_edit(args: Map<str, str>, workspace_dir: str) -> ToolOutput needs { std.sys.Fs } {
+    let raw = args.lookup("path") ?? (args.lookup("file_path") ?? "")
+    let edits_json = (args.lookup("edits") ?? "").trim()
+    if raw.trim().is_empty() || !edits_json.starts_with("[") {
+        return ToolOutput { tool: "multi_edit", output: "missing required parameters: path and edits JSON array", is_error: true }
+    }
+    let target = resolve_path(workspace_dir, raw)
+    let body = std.sys.Fs.read_text(target) catch {
+        std.sys.IoError { path, .. } => return ToolOutput { tool: "multi_edit", output: "read failed: $path", is_error: true },
+        std.Malformed { .. } => return ToolOutput { tool: "multi_edit", output: "read failed: invalid UTF-8 in $target", is_error: true },
+    }
+    let cur = std.json.Cursor.new(edits_json)
+    let applied: u64 = 0
+    let staged = body.clone()
+    loop (i: u64 = 0) {
+        let it = cur.index(i) catch { _ => break }
+        let old_s = it.str_or("old", it.str_or("old_str", it.str_or("target", "") catch { _ => "" }) catch { _ => "" }) catch { _ => "" }
+        let new_s = it.str_or("new", it.str_or("new_str", it.str_or("replacement", "") catch { _ => "" }) catch { _ => "" }) catch { _ => "" }
+        if old_s.is_empty() {
+            return ToolOutput { tool: "multi_edit", output: "edit #${i + 1} missing 'old' text", is_error: true }
+        }
+        let hits = count_occurrences(staged, old_s)
+        if hits == 0 {
+            return ToolOutput { tool: "multi_edit", output: "edit #${i + 1} target not found in $target (aborted atomically)", is_error: true }
+        }
+        if hits > 1 {
+            return ToolOutput { tool: "multi_edit", output: "edit #${i + 1} matched ${hits} times in $target — provide more context (aborted atomically)", is_error: true }
+        }
+        staged = staged.replace(old_s, new_s)
+        applied += 1
+        continue(i + 1)
+    }
+    if applied == 0 {
+        return ToolOutput { tool: "multi_edit", output: "no edits supplied", is_error: true }
+    }
+    match forge_ade_blood.core.fsutil.write_text_atomic(target, staged) {
+        .Ok(_) => ToolOutput { tool: "multi_edit", output: "applied ${applied} edit(s) atomically to $target" },
+        .Err(e) => ToolOutput { tool: "multi_edit", output: "write failed: $e", is_error: true },
+    }
+}
+
+priv fn exec_search(args: Map<str, str>, workspace_dir: str) -> ToolOutput needs { std.sys.Fs, std.sys.Process } {
     let query = args.lookup("query") ?? (args.lookup("pattern") ?? "")
     if query.trim().is_empty() {
         return ToolOutput { tool: "search", output: "missing required parameter: query", is_error: true }
     }
-    let q = forge_ade_blood.rakit.permission.to_lower_ascii(query.trim())
-    let files = collect_files(workspace_dir, 300)
+    let glob_pat = (args.lookup("glob") ?? "").trim()
+    let case_sens = forge_ade_blood.rakit.permission.to_lower_ascii((args.lookup("case_sensitive") ?? "").trim()) == "true"
+    let use_regex = forge_ade_blood.rakit.permission.to_lower_ascii((args.lookup("regex") ?? "").trim()) == "true"
+    // Prefer ripgrep for fast, gitignore-aware search with no 300-file cap.
+    let rg = std.sys.command("rg")
+    rg.args.push("-n")
+    rg.args.push("--no-heading")
+    rg.args.push("--color")
+    rg.args.push("never")
+    rg.args.push("--max-count")
+    rg.args.push("50")
+    if !case_sens { rg.args.push("-i") }
+    if !use_regex { rg.args.push("-F") }
+    if !glob_pat.is_empty() {
+        rg.args.push("--glob")
+        rg.args.push(glob_pat.clone())
+    }
+    rg.args.push("--")
+    rg.args.push(query.trim())
+    rg.args.push(".")
+    if !workspace_dir.is_empty() { rg.cwd = workspace_dir.clone() }
+    let rg_res = try std.sys.Process.run_status(rg)
+    if rg_res is .Ok(out) {
+        let code = match out.status { .Code { code } => code, _ => 2 }
+        if code == 0 {
+            let lines: Vec<str> = []
+            for ln in out.stdout.lines() {
+                lines.push(ln.clone())
+                if lines.len() >= 250 { break }
+            }
+            let body = std.text.join(lines, "\n")
+            let clipped = forge_ade_blood.core.fsutil.clip_utf8(body, 65536)
+            return ToolOutput { tool: "search", output: clipped }
+        }
+        if code == 1 {
+            return ToolOutput { tool: "search", output: "no matches found" }
+        }
+    }
+    // Pure Blood fallback when `rg` is not installed.
+    let q = if case_sens { query.trim() } else { forge_ade_blood.rakit.permission.to_lower_ascii(query.trim()) }
+    let files = collect_files(workspace_dir, 2000)
     let hits: Vec<str> = []
     for rel in files {
-        if hits.len() >= 100 {
+        if hits.len() >= 250 {
             break
         }
         let full = std.path.join(workspace_dir, rel)
@@ -477,9 +661,10 @@ priv fn exec_search(args: Map<str, str>, workspace_dir: str) -> ToolOutput needs
         let line_no: u64 = 0
         for line in text.lines() {
             line_no += 1
-            if forge_ade_blood.rakit.permission.to_lower_ascii(line).contains(q) {
+            let hay = if case_sens { line.clone() } else { forge_ade_blood.rakit.permission.to_lower_ascii(line) }
+            if hay.contains(q) {
                 hits.push("${rel}:${line_no}: ${line.trim()}")
-                if hits.len() >= 100 {
+                if hits.len() >= 250 {
                     break
                 }
             }
@@ -488,21 +673,95 @@ priv fn exec_search(args: Map<str, str>, workspace_dir: str) -> ToolOutput needs
     if hits.is_empty() {
         ToolOutput { tool: "search", output: "no matches found" }
     } else {
-        ToolOutput { tool: "search", output: std.text.join(hits, "\n") }
+        ToolOutput { tool: "search", output: forge_ade_blood.core.fsutil.clip_utf8(std.text.join(hits, "\n"), 65536) }
     }
+}
+
+priv fn expand_brace_patterns(pat: str) -> Vec<str> {
+    let ob = pat.find("{") catch { _ => return [pat.clone()] }
+    let cb = pat.find_from("}", ob + 1) catch { _ => return [pat.clone()] }
+    let prefix = pat[0..ob].clone()
+    let inner = pat[(ob + 1)..cb].clone()
+    let suffix = pat[(cb + 1)..pat.len()].clone()
+    let out: Vec<str> = []
+    for opt in inner.split(",") {
+        out.push("${prefix}${opt.trim()}${suffix}")
+    }
+    if out.is_empty() { [pat.clone()] } else { out }
+}
+
+priv fn glob_matches(pat: str, rel: str) -> bool {
+    let p = pat.trim()
+    if p == "*" || p == "**" || p == "**/*" { return true }
+    if p.starts_with("**/") {
+        let tail = p[3..p.len()].clone()
+        if forge_ade_blood.rakit.permission.content_matches(tail, rel) { return true }
+        let parts = rel.split("/")
+        let leaf = if parts.is_empty() { rel.clone() } else { parts[parts.len() - 1].clone() }
+        return forge_ade_blood.rakit.permission.content_matches(tail, leaf)
+    }
+    forge_ade_blood.rakit.permission.content_matches(p, rel) || rel.contains(p)
 }
 
 priv fn exec_glob(args: Map<str, str>, workspace_dir: str) -> ToolOutput needs { std.sys.Fs } {
     let pat = args.lookup("pattern") ?? "*"
-    let files = collect_files(workspace_dir, 500)
+    let variants = expand_brace_patterns(pat)
+    let files = collect_files(workspace_dir, 2000)
     let matched: Vec<str> = []
     for rel in files {
-        if forge_ade_blood.rakit.permission.content_matches(pat, rel) || rel.contains(pat) {
-            matched.push(rel.clone())
+        let hit = false
+        for vp in variants {
+            if glob_matches(vp, rel) { hit = true; break }
         }
+        if hit { matched.push(rel.clone()) }
     }
     matched.sort()
-    ToolOutput { tool: "glob", output: std.text.join(matched, "\n") }
+    ToolOutput { tool: "glob", output: forge_ade_blood.core.fsutil.clip_utf8(std.text.join(matched, "\n"), 65536) }
+}
+
+priv fn exec_git_diff(args: Map<str, str>, workspace_dir: str) -> ToolOutput needs { std.sys.Process } {
+    let cmd = std.sys.command("git")
+    cmd.args.push("diff")
+    let staged = forge_ade_blood.rakit.permission.to_lower_ascii((args.lookup("staged") ?? "").trim())
+    if staged == "true" || staged == "1" {
+        cmd.args.push("--cached")
+    }
+    let path = (args.lookup("path") ?? "").trim()
+    if !path.is_empty() {
+        cmd.args.push("--")
+        cmd.args.push(path)
+    }
+    if !workspace_dir.is_empty() {
+        cmd.cwd = workspace_dir.clone()
+    }
+    let out = std.sys.Process.run_status(cmd) catch {
+        e => return ToolOutput { tool: "git_diff", output: "git diff failed: $e", is_error: true },
+    }
+    let txt = out.stdout.trim()
+    ToolOutput { tool: "git_diff", output: if txt.is_empty() { "(no diff)" } else { forge_ade_blood.core.fsutil.clip_utf8(txt, 65536) }, is_error: false }
+}
+
+priv fn exec_git_log(args: Map<str, str>, workspace_dir: str) -> ToolOutput needs { std.sys.Process } {
+    let limit = (args.lookup("limit") ?? "").trim().parse_u64() catch { _ => 20 }
+    let lim = if limit == 0 { 20 } else if limit > 200 { 200 } else { limit }
+    let cmd = std.sys.command("git")
+    cmd.args.push("log")
+    cmd.args.push("-n")
+    cmd.args.push("${lim}")
+    cmd.args.push("--oneline")
+    cmd.args.push("--decorate")
+    let path = (args.lookup("path") ?? "").trim()
+    if !path.is_empty() {
+        cmd.args.push("--")
+        cmd.args.push(path)
+    }
+    if !workspace_dir.is_empty() {
+        cmd.cwd = workspace_dir.clone()
+    }
+    let out = std.sys.Process.run_status(cmd) catch {
+        e => return ToolOutput { tool: "git_log", output: "git log failed: $e", is_error: true },
+    }
+    ToolOutput { tool: "git_log", output: forge_ade_blood.core.fsutil.clip_utf8(out.stdout.trim(), 65536), is_error: false }
 }
 
 priv fn exec_git_status(workspace_dir: str) -> ToolOutput needs { std.sys.Process } {

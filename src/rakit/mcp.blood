@@ -22,7 +22,9 @@ pub struct MCPConnection {
     transport: str = "stdio"
     command: str = ""
     args: Vec<str> = []
+    env: Map<str, str> = Map.new()
     url: str = ""
+    headers: Map<str, str> = Map.new()
     connected: bool = false
     last_error: str = ""
     tools: Vec<MCPToolDef> = []
@@ -52,7 +54,9 @@ pub fn MCPManager.load_from_canonical(mut m: MCPManager, cfg: forge_ade_blood.ra
             transport: srv.transport.clone(),
             command: srv.command.clone(),
             args: srv.args.clone(),
+            env: srv.env.clone(),
             url: srv.url.clone(),
+            headers: srv.headers.clone(),
             connected: false,
             last_error: "",
             tools: [],
@@ -108,6 +112,134 @@ priv fn run_with_timeout_shell(cmd_str: str, timeout_secs: u64) -> str {
     "if command -v timeout >/dev/null 2>&1; then timeout ${timeout_secs} ${cmd_str}; elif command -v perl >/dev/null 2>&1; then perl -e 'alarm shift; exec @ARGV' ${timeout_secs} ${cmd_str}; else ${cmd_str}; fi"
 }
 
+/// Build a JSON-RPC 2.0 `resources/list` request payload.
+pub fn build_resources_list_rpc(req_id: u64) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":${req_id},\"method\":\"resources/list\",\"params\":{}}"
+}
+
+/// Build a JSON-RPC 2.0 `resources/read` request payload.
+pub fn build_resources_read_rpc(req_id: u64, uri: str) -> str {
+    let uri_j = std.json.encode<str>(uri)
+    "{\"jsonrpc\":\"2.0\",\"id\":${req_id},\"method\":\"resources/read\",\"params\":{\"uri\":${uri_j}}}"
+}
+
+/// Build a JSON-RPC 2.0 `notifications/initialized` notification payload.
+pub fn build_initialized_notif() -> str {
+    "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\",\"params\":{}}"
+}
+
+/// Sanitize an identifier segment for OpenAI-compatible MCP tool names (`mcp__server__tool`).
+pub fn sanitize_mcp_ident(raw: str) -> str {
+    let out = ""
+    for i in 0..raw.len() {
+        let b = raw.byte(i)
+        let ok = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-'
+        out.push(if ok { raw[i..(i + 1)].clone() } else { "_" })
+    }
+    if out.is_empty() { "tool" } else { out }
+}
+
+/// Exposed tool name passed to LLMs for an MCP server tool.
+pub fn exposed_tool_name(server_name: str, tool_name: str) -> str {
+    "mcp__${sanitize_mcp_ident(server_name)}__${sanitize_mcp_ident(tool_name)}"
+}
+
+/// Resolve an exposed `mcp__<server>__<tool>` name back to its real `(server_name, tool_name)` pair.
+pub fn MCPManager.find_tool_route(m: MCPManager, exposed_name: str) -> Option<(str, str)> {
+    if !exposed_name.starts_with("mcp__") {
+        return .None
+    }
+    for c in m.connections {
+        for t in c.tools {
+            if exposed_tool_name(c.name, t.name) == exposed_name {
+                return .Some((c.name.clone(), t.name.clone()))
+            }
+        }
+    }
+    let rest = exposed_name[5..exposed_name.len()].clone()
+    let sep = rest.find("__") catch { _ => return .None }
+    let srv = rest[0..sep].clone()
+    let tname = rest[(sep + 2)..rest.len()].clone()
+    if srv.is_empty() || tname.is_empty() {
+        .None
+    } else {
+        .Some((srv, tname))
+    }
+}
+
+priv fn stdio_command_with_env(c: MCPConnection) -> str {
+    let env_prefix = ""
+    c.env.for_each { k, v =>
+        let kt = k.trim()
+        if !kt.is_empty() {
+            let assign = forge_ade_blood.core.ssh.shell_quote("${kt}=${v}")
+            env_prefix = if env_prefix.is_empty() { "env ${assign}" } else { "${env_prefix} ${assign}" }
+        }
+    }
+    let cmd_str = forge_ade_blood.core.ssh.shell_quote(c.command)
+    for a in c.args {
+        cmd_str = "${cmd_str} ${forge_ade_blood.core.ssh.shell_quote(a)}"
+    }
+    if env_prefix.is_empty() { cmd_str } else { "${env_prefix} ${cmd_str}" }
+}
+
+priv fn call_mcp_http_with_headers(url: str, payload: str, headers: Map<str, str>) -> Result<str, str> needs { std.sys.Process, std.sys.Fs } {
+    if url.trim().is_empty() {
+        return .Err("mcp.call_mcp_http: empty url")
+    }
+    let cfg_p = forge_ade_blood.core.fsutil.temp_path("mcp-hdr", "curlcfg")
+    let cfg = "url = ${std.json.encode<str>(url)}\nheader = \"Content-Type: application/json\"\nheader = \"Accept: application/json, text/event-stream\"\n"
+    headers.for_each { k, v =>
+        let kt = k.trim()
+        if !kt.is_empty() {
+            cfg = "${cfg}header = ${std.json.encode<str>("${kt}: ${v}")}\n"
+        }
+    }
+    let use_cfg = (try std.sys.write_text(cfg_p, cfg)) is .Ok(_)
+    if use_cfg {
+        let ch = std.sys.command("chmod")
+        ch.args.push("0600")
+        ch.args.push(cfg_p.clone())
+        let _ = try std.sys.Process.run_status(ch)
+    }
+    let cmd = std.sys.command("curl")
+    cmd.args.push("-sS")
+    cmd.args.push("--max-time")
+    cmd.args.push("20")
+    cmd.args.push("-X")
+    cmd.args.push("POST")
+    if use_cfg {
+        cmd.args.push("-K")
+        cmd.args.push(cfg_p.clone())
+    } else {
+        cmd.args.push("-H")
+        cmd.args.push("Content-Type: application/json")
+        cmd.args.push("-H")
+        cmd.args.push("Accept: application/json, text/event-stream")
+    }
+    cmd.args.push("-d")
+    cmd.args.push(payload.clone())
+    if !use_cfg {
+        cmd.args.push(url.clone())
+    }
+    let out = std.sys.Process.run_status(cmd) catch {
+        e => {
+            if use_cfg { std.sys.Fs.remove(cfg_p) catch { _ => {} } }
+            return .Err("curl failed: ${e}")
+        }
+    }
+    if use_cfg { std.sys.Fs.remove(cfg_p) catch { _ => {} } }
+    match out.status {
+        .Code { code } => {
+            if code != 0 {
+                return .Err("mcp http error (exit ${code}): ${out.stderr}")
+            }
+            .Ok(out.stdout)
+        }
+        _ => .Err("mcp http terminated abnormally")
+    }
+}
+
 /// Call an HTTP/SSE MCP server endpoint via `curl` (matching Blood's curl HTTPS transport).
 pub fn call_mcp_http(url: str, payload: str) -> Result<str, str> needs { std.sys.Process } {
     if url.trim().is_empty() {
@@ -115,6 +247,8 @@ pub fn call_mcp_http(url: str, payload: str) -> Result<str, str> needs { std.sys
     }
     let cmd = std.sys.command("curl")
     cmd.args.push("-sS")
+    cmd.args.push("--max-time")
+    cmd.args.push("20")
     cmd.args.push("-X")
     cmd.args.push("POST")
     cmd.args.push("-H")
@@ -180,16 +314,126 @@ pub fn parse_tools_list_response(server_name: str, body: str) -> Vec<MCPToolDef>
     out
 }
 
+/// Parse MCP `resources/list` JSON-RPC response into `MCPResource` items.
+pub fn parse_resources_list_response(server_name: str, body: str) -> Vec<MCPResource> {
+    let out: Vec<MCPResource> = []
+    let json_text = body.trim()
+    if !json_text.starts_with("{") {
+        for ln in body.lines() {
+            let tr = ln.trim()
+            if tr.starts_with("data:") {
+                let p = tr[5..tr.len()].trim()
+                if p.starts_with("{") && p.contains("\"resources\"") {
+                    json_text = p
+                    break
+                }
+            }
+        }
+    }
+    if !json_text.starts_with("{") { return out }
+    let cur = std.json.Cursor.new(json_text)
+    let res = cur.opt_field("result") catch { _ => .None }
+    let root = if res is .Some(r) { r } else { cur }
+    if (root.opt_field("resources") catch { _ => .None }) is .Some(arr) {
+        loop (i: u64 = 0) {
+            let item = arr.index(i) catch { _ => break }
+            let uri = item.str_or("uri", "") catch { _ => "" }
+            if !uri.is_empty() {
+                out.push(MCPResource {
+                    server_name: server_name.clone(),
+                    uri,
+                    name: item.str_or("name", "") catch { _ => "" },
+                    mime_type: item.str_or("mimeType", "") catch { _ => "" },
+                })
+            }
+            continue(i + 1)
+        }
+    }
+    out
+}
+
+/// Extract the JSON-RPC response matching `expected_id` from stdio or SSE output,
+/// decoding `result.content[].text`, `isError`, and JSON-RPC `error.message`.
+pub fn parse_tools_call_response(raw: str, expected_id: u64 = 10) -> Result<str, str> {
+    let matched_line = ""
+    let fallback_line = ""
+    for ln in raw.lines() {
+        let tr = ln.trim()
+        let cand = if tr.starts_with("data:") { tr[5..tr.len()].trim() } else { tr }
+        if !cand.starts_with("{") { continue }
+        let cur = std.json.Cursor.new(cand)
+        let rid = cur.u64_or("id", 0) catch { _ => 0 }
+        let has_res = (cur.opt_field("result") catch { _ => .None }).is_some()
+        let has_err = (cur.opt_field("error") catch { _ => .None }).is_some()
+        if rid == expected_id && (has_res || has_err) {
+            matched_line = cand
+            break
+        }
+        if fallback_line.is_empty() && (has_res || has_err) {
+            fallback_line = cand
+        }
+    }
+    let json_text = if !matched_line.is_empty() {
+        matched_line
+    } else if !fallback_line.is_empty() {
+        fallback_line
+    } else {
+        let tr = raw.trim()
+        if tr.starts_with("{") { tr } else { return .Err("mcp response missing JSON-RPC result: ${forge_ade_blood.core.fsutil.clip_utf8(tr, 240)}") }
+    }
+    let cur = std.json.Cursor.new(json_text)
+    if (cur.opt_field("error") catch { _ => .None }) is .Some(ec) {
+        let msg = ec.str_or("message", "MCP JSON-RPC error") catch { _ => "MCP JSON-RPC error" }
+        return .Err(msg)
+    }
+    if (cur.opt_field("result") catch { _ => .None }) is .Some(res) {
+        let is_err = res.bool_or("isError", false) catch { _ => false }
+        let texts: Vec<str> = []
+        if (res.opt_field("content") catch { _ => .None }) is .Some(carr) {
+            loop (i: u64 = 0) {
+                let it = carr.index(i) catch { _ => break }
+                let tp = it.str_or("type", "text") catch { _ => "text" }
+                if tp == "text" {
+                    let tx = it.str_or("text", "") catch { _ => "" }
+                    if !tx.is_empty() { texts.push(tx) }
+                } else if tp == "resource" {
+                    if (it.opt_field("resource") catch { _ => .None }) is .Some(rc) {
+                        let tx = rc.str_or("text", rc.str_or("uri", "") catch { _ => "" }) catch { _ => "" }
+                        if !tx.is_empty() { texts.push(tx) }
+                    }
+                } else if tp == "image" {
+                    let mime = it.str_or("mimeType", "image/*") catch { _ => "image/*" }
+                    texts.push("[image content: ${mime}]")
+                }
+                continue(i + 1)
+            }
+        }
+        let body = if !texts.is_empty() {
+            std.text.join(texts, "\n")
+        } else {
+            json_text.clone()
+        }
+        return if is_err { .Err(body) } else { .Ok(body) }
+    }
+    .Ok(json_text)
+}
+
 /// Probe enabled HTTP/SSE MCP servers with real `tools/list` JSON parsing and validate stdio binaries.
-pub fn MCPManager.refresh_connections(mut m: MCPManager) needs { std.sys.Process } {
+pub fn MCPManager.refresh_connections(mut m: MCPManager) needs { std.sys.Process, std.sys.Fs } {
     for i in 0..m.connections.len() {
         if m.connections[i].transport == "http" || m.connections[i].transport == "sse" || !m.connections[i].url.is_empty() {
             let payload = build_tools_list_rpc(1)
-            match call_mcp_http(m.connections[i].url, payload) {
+            match call_mcp_http_with_headers(m.connections[i].url, payload, m.connections[i].headers) {
                 .Ok(body) => {
                     m.connections[i].connected = true
                     m.connections[i].last_error = ""
                     m.connections[i].tools = parse_tools_list_response(m.connections[i].name, body)
+                    match call_mcp_http_with_headers(m.connections[i].url, build_resources_list_rpc(3), m.connections[i].headers) {
+                        .Ok(rbody) => {
+                            m.connections[i].resources = parse_resources_list_response(m.connections[i].name, rbody)
+                        }
+                        .Err(_) => {}
+                    }
                 }
                 .Err(err) => {
                     m.connections[i].connected = false
@@ -197,17 +441,15 @@ pub fn MCPManager.refresh_connections(mut m: MCPManager) needs { std.sys.Process
                 }
             }
         } else if !m.connections[i].command.is_empty() {
-            // Probe stdio server via single-shot initialize + tools/list framed over stdin.
-            let q_cmd = forge_ade_blood.core.ssh.shell_quote(m.connections[i].command)
-            let cmd_str = q_cmd.clone()
-            for a in m.connections[i].args {
-                cmd_str = "${cmd_str} ${forge_ade_blood.core.ssh.shell_quote(a)}"
-            }
+            // Probe stdio server via initialize + notifications/initialized + tools/list + resources/list framed over stdin.
+            let cmd_str = stdio_command_with_env(m.connections[i])
             let init_rpc = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"forge-ade-blood\",\"version\":\"0.2.0\"}}}"
+            let notif_rpc = build_initialized_notif()
             let list_rpc = build_tools_list_rpc(2)
+            let res_rpc = build_resources_list_rpc(3)
             let sh = std.sys.command("sh")
             sh.args.push("-c")
-            sh.args.push("printf '%s\\n%s\\n' ${forge_ade_blood.core.ssh.shell_quote(init_rpc)} ${forge_ade_blood.core.ssh.shell_quote(list_rpc)} | ${run_with_timeout_shell(cmd_str, 5)} 2>&1")
+            sh.args.push("printf '%s\\n%s\\n%s\\n%s\\n' ${forge_ade_blood.core.ssh.shell_quote(init_rpc)} ${forge_ade_blood.core.ssh.shell_quote(notif_rpc)} ${forge_ade_blood.core.ssh.shell_quote(list_rpc)} ${forge_ade_blood.core.ssh.shell_quote(res_rpc)} | ${run_with_timeout_shell(cmd_str, 5)} 2>&1")
             let out = std.sys.Process.run_status(sh) catch {
                 e => {
                     m.connections[i].connected = false
@@ -225,7 +467,9 @@ pub fn MCPManager.refresh_connections(mut m: MCPManager) needs { std.sys.Process
                 if tr.starts_with("{") && tr.contains("\"tools\"") {
                     m.connections[i].tools = parse_tools_list_response(m.connections[i].name, tr)
                     parsed_any = true
-                    break
+                }
+                if tr.starts_with("{") && tr.contains("\"resources\"") {
+                    m.connections[i].resources = parse_resources_list_response(m.connections[i].name, tr)
                 }
             }
             m.connections[i].connected = parsed_any || saw_init
@@ -239,25 +483,50 @@ pub fn MCPManager.refresh_connections(mut m: MCPManager) needs { std.sys.Process
     }
 }
 
-/// Invoke a real MCP tool over HTTP/SSE or stdio JSON-RPC 2.0.
-pub fn MCPManager.call_tool(m: MCPManager, server_name: str, tool_name: str, args_json: str) -> Result<str, str> needs { std.sys.Process } {
+/// Invoke a real MCP tool over HTTP/SSE or stdio JSON-RPC 2.0 and decode `result.content`.
+pub fn MCPManager.call_tool(m: MCPManager, server_name: str, tool_name: str, args_json: str) -> Result<str, str> needs { std.sys.Process, std.sys.Fs } {
     let payload = build_tools_call_rpc(10, tool_name, args_json)
     for c in m.connections {
         if !server_name.is_empty() && c.name != server_name { continue }
         if !c.url.is_empty() {
-            return call_mcp_http(c.url, payload)
+            let raw = call_mcp_http_with_headers(c.url, payload, c.headers)?
+            return parse_tools_call_response(raw, 10)
         }
         if !c.command.is_empty() {
-            let cmd_str = forge_ade_blood.core.ssh.shell_quote(c.command)
-            for a in c.args {
-                cmd_str = "${cmd_str} ${forge_ade_blood.core.ssh.shell_quote(a)}"
-            }
+            let cmd_str = stdio_command_with_env(c)
             let sh = std.sys.command("sh")
             sh.args.push("-c")
             let init_rpc = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"forge-ade-blood\",\"version\":\"0.2.0\"}}}"
-            sh.args.push("printf '%s\\n%s\\n' ${forge_ade_blood.core.ssh.shell_quote(init_rpc)} ${forge_ade_blood.core.ssh.shell_quote(payload)} | ${run_with_timeout_shell(cmd_str, 15)} 2>&1")
+            let notif_rpc = build_initialized_notif()
+            sh.args.push("printf '%s\\n%s\\n%s\\n' ${forge_ade_blood.core.ssh.shell_quote(init_rpc)} ${forge_ade_blood.core.ssh.shell_quote(notif_rpc)} ${forge_ade_blood.core.ssh.shell_quote(payload)} | ${run_with_timeout_shell(cmd_str, 20)} 2>&1")
             let out = std.sys.Process.run_status(sh) catch { e => return .Err("stdio call failed: $e") }
-            return .Ok(if !out.stdout.trim().is_empty() { out.stdout } else { out.stderr })
+            if out.stdout.trim().is_empty() {
+                return .Err(if !out.stderr.trim().is_empty() { out.stderr.trim() } else { "MCP stdio server returned empty response" })
+            }
+            return parse_tools_call_response(out.stdout, 10)
+        }
+    }
+    .Err("MCP server '${server_name}' not found")
+}
+
+/// Read an MCP resource by URI from `server_name`.
+pub fn MCPManager.read_resource(m: MCPManager, server_name: str, uri: str) -> Result<str, str> needs { std.sys.Process, std.sys.Fs } {
+    let payload = build_resources_read_rpc(11, uri)
+    for c in m.connections {
+        if !server_name.is_empty() && c.name != server_name { continue }
+        if !c.url.is_empty() {
+            let raw = call_mcp_http_with_headers(c.url, payload, c.headers)?
+            return parse_tools_call_response(raw, 11)
+        }
+        if !c.command.is_empty() {
+            let cmd_str = stdio_command_with_env(c)
+            let sh = std.sys.command("sh")
+            sh.args.push("-c")
+            let init_rpc = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"forge-ade-blood\",\"version\":\"0.2.0\"}}}"
+            let notif_rpc = build_initialized_notif()
+            sh.args.push("printf '%s\\n%s\\n%s\\n' ${forge_ade_blood.core.ssh.shell_quote(init_rpc)} ${forge_ade_blood.core.ssh.shell_quote(notif_rpc)} ${forge_ade_blood.core.ssh.shell_quote(payload)} | ${run_with_timeout_shell(cmd_str, 20)} 2>&1")
+            let out = std.sys.Process.run_status(sh) catch { e => return .Err("stdio read_resource failed: $e") }
+            return parse_tools_call_response(out.stdout, 11)
         }
     }
     .Err("MCP server '${server_name}' not found")

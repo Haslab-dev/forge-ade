@@ -121,13 +121,45 @@ pub fn LLMClient.load(mut c: LLMClient) needs { std.sys.Fs } {
     }
 }
 
+/// Encode a `ProviderProfile` in Go-compatible format writing `"api_type"` alongside `"protocol"`.
+pub fn encode_provider_profile_go(p: ProviderProfile) -> str {
+    let buf = std.bytes.Bytes.new()
+    buf.push_str("{\"id\":")
+    push_json_string(mut buf, p.id)
+    buf.push_str(",\"name\":")
+    push_json_string(mut buf, p.name)
+    buf.push_str(",\"api_type\":")
+    push_json_string(mut buf, p.protocol)
+    buf.push_str(",\"protocol\":")
+    push_json_string(mut buf, p.protocol)
+    buf.push_str(",\"base_url\":")
+    push_json_string(mut buf, p.base_url)
+    buf.push_str(",\"api_key\":")
+    push_json_string(mut buf, p.api_key)
+    buf.push_str(",\"available_models\":")
+    buf.push_str(std.json.encode<Vec<str>>(p.available_models))
+    buf.push_str(",\"selected_models\":")
+    buf.push_str(std.json.encode<Vec<str>>(p.selected_models))
+    buf.push_str(",\"enabled\":")
+    buf.push_str(if p.enabled { "true" } else { "false" })
+    buf.push_byte('}')
+    buf.to_str() catch { _ => "{}" }
+}
+
 /// Save current provider profiles atomically to `providers_config.json`
-/// in Go ForgeADE/RakitKode-compatible JSON array format, plus `profiles.json`.
+/// in Go ForgeADE/RakitKode-compatible JSON array format (`api_type` + `protocol`), plus `profiles.json`.
 pub fn LLMClient.save(c: LLMClient) needs { std.sys.Fs } fails { std.sys.IoError } {
     if !c.data_dir.is_empty() {
         std.sys.Fs.make_dir_all(c.data_dir)?
     }
-    let arr_json = std.json.encode<Vec<ProviderProfile>>(c.config.profiles)
+    let abuf = std.bytes.Bytes.new()
+    abuf.push_byte('[')
+    for i in 0..c.config.profiles.len() {
+        if i > 0 { abuf.push_byte(',') }
+        abuf.push_str(encode_provider_profile_go(c.config.profiles[i]))
+    }
+    abuf.push_byte(']')
+    let arr_json = abuf.to_str() catch { _ => "[]" }
     let cp = c.config_path()
     std.sys.write_text("${cp}.tmp", arr_json)?
     std.sys.Fs.rename("${cp}.tmp", cp)?
@@ -333,6 +365,20 @@ pub fn parse_openai_response(body: str) -> LLMResponse fails { LLMError } {
         let first = choices.index(0)?
         let msg = first.field("message")?
         let content = msg.field("content")?.as_str() catch { _ => "" }
+        if content.is_empty() {
+            if (msg.opt_field("content") catch { _ => .None }) is .Some(carr) {
+                let acc = ""
+                loop (ci: u64 = 0) {
+                    let part = carr.index(ci) catch { _ => break }
+                    let ptype = part.str_or("type", "text") catch { _ => "text" }
+                    if ptype == "text" {
+                        acc.push(part.str_or("text", "") catch { _ => "" })
+                    }
+                    continue(ci + 1)
+                }
+                if !acc.is_empty() { content = acc }
+            }
+        }
         let reasoning = msg.field("reasoning_content")?.as_str() catch { _ => "" }
         let finish = first.field("finish_reason")?.as_str() catch { _ => "" }
         Result.Ok((content, reasoning, finish))
@@ -365,13 +411,25 @@ priv fn parse_tool_calls(body: str) -> Vec<ToolCall> {
         let first = choices.index(0)?
         let msg = first.field("message")?
         if msg.opt_field("tool_calls")? is .Some(tcs) {
+            let scan_pos: u64 = 0
             loop (i: u64 = 0) {
                 let tc = tcs.index(i) catch { _ => break }
                 let id = tc.str_or("id", "") catch { _ => "" }
                 let ctype = tc.str_or("type", "function") catch { _ => "function" }
                 if tc.opt_field("function")? is .Some(fn_cur) {
                     let fname = fn_cur.str_or("name", "") catch { _ => "" }
-                    let fargs = fn_cur.str_or("arguments", "{}") catch { _ => "{}" }
+                    let fargs = fn_cur.str_or("arguments", "") catch { _ => "" }
+                    if fargs.is_empty() {
+                        // Some OpenAI-compatible gateways return `arguments` as a JSON object instead of a string.
+                        let anchor = if !id.is_empty() {
+                            body.find_from(std.json.encode<str>(id), scan_pos) catch { _ => scan_pos }
+                        } else {
+                            body.find_from(std.json.encode<str>(fname), scan_pos) catch { _ => scan_pos }
+                        }
+                        fargs = extract_raw_json_obj_after(body, "arguments", anchor)
+                        scan_pos = anchor + fname.len()
+                    }
+                    if fargs.is_empty() { fargs = "{}" }
                     if !fname.is_empty() {
                         out.push(ToolCall {
                             id,
@@ -612,6 +670,171 @@ priv fn is_anthropic_proto(profile: ProviderProfile) -> bool {
     p == "anthropic" || forge_ade_blood.rakit.permission.to_lower_ascii(profile.id.trim()) == "anthropic"
 }
 
+priv fn is_gemini_native_proto(profile: ProviderProfile) -> bool {
+    let p = forge_ade_blood.rakit.permission.to_lower_ascii(profile.protocol.trim())
+    let b = forge_ade_blood.rakit.permission.to_lower_ascii(profile.base_url.trim())
+    p == "gemini" || (b.contains("generativelanguage.googleapis.com") && !b.contains("/openai"))
+}
+
+priv fn is_responses_proto(profile: ProviderProfile) -> bool {
+    let p = forge_ade_blood.rakit.permission.to_lower_ascii(profile.protocol.trim())
+    p == "responses" || p == "openai-responses"
+}
+
+/// Byte length of the active background SSE output file (0 if missing).
+/// Callers can check this before `poll_stream()` to avoid re-parsing unchanged files.
+pub fn LLMClient.stream_output_len(c: LLMClient) -> u64 needs { std.sys.Fs } {
+    let p = stream_out_path(c.stream_key)
+    let st = std.sys.Fs.lstat(p) catch { _ => return 0 }
+    st.len
+}
+
+/// True when the background SSE completion marker exists.
+pub fn LLMClient.stream_done_exists(c: LLMClient) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.exists(stream_done_path(c.stream_key)) ?? false
+}
+
+/// Encode a Gemini native `generateContent` request body.
+pub fn encode_gemini_request(messages: [LLMMessage], max_tokens: u64 = 4096) -> str {
+    let buf = std.bytes.Bytes.new()
+    let sys_txt = ""
+    for m in messages {
+        if m.role == "system" && !m.content.trim().is_empty() {
+            if !sys_txt.is_empty() { sys_txt.push("\n\n") }
+            sys_txt.push(m.content)
+        }
+    }
+    buf.push_byte('{')
+    let wrote_top = false
+    if !sys_txt.is_empty() {
+        buf.push_str("\"systemInstruction\":{\"parts\":[{\"text\":")
+        push_json_string(mut buf, sys_txt)
+        buf.push_str("}]}")
+        wrote_top = true
+    }
+    if wrote_top { buf.push_byte(',') }
+    buf.push_str("\"contents\":[")
+    let cw: u64 = 0
+    for m in messages {
+        if m.role == "system" { continue }
+        if cw > 0 { buf.push_byte(',') }
+        let role = if m.role == "assistant" { "model" } else { "user" }
+        buf.push_str("{\"role\":\"${role}\",\"parts\":[{\"text\":")
+        push_json_string(mut buf, m.content)
+        buf.push_str("}]}")
+        cw += 1
+    }
+    buf.push_str("],\"generationConfig\":{\"maxOutputTokens\":")
+    buf.push_u64(max_tokens)
+    buf.push_str("}}")
+    buf.to_str() catch { _ => "{}" }
+}
+
+/// Parse a Gemini native `generateContent` JSON response.
+pub fn parse_gemini_response(body: str) -> LLMResponse fails { LLMError } {
+    let cur = std.json.Cursor.new(body.trim())
+    if (cur.opt_field("error") catch { _ => .None }) is .Some(ec) {
+        let msg = ec.str_or("message", "Gemini error") catch { _ => "Gemini error" }
+        let code = ec.str_or("status", "") catch { _ => "" }
+        fail classify_provider_error(msg, code)
+    }
+    let text = ""
+    let reasoning = ""
+    if (cur.opt_field("candidates") catch { _ => .None }) is .Some(cands) {
+        let c0 = cands.index(0) catch { _ => cur }
+        if (c0.opt_field("content") catch { _ => .None }) is .Some(cont) {
+            if (cont.opt_field("parts") catch { _ => .None }) is .Some(parts) {
+                loop (i: u64 = 0) {
+                    let p = parts.index(i) catch { _ => break }
+                    let is_thought = p.bool_or("thought", false) catch { _ => false }
+                    let tx = p.str_or("text", "") catch { _ => "" }
+                    if !tx.is_empty() {
+                        if is_thought { reasoning.push(tx) } else { text.push(tx) }
+                    }
+                    continue(i + 1)
+                }
+            }
+        }
+    }
+    let usage = LLMUsage {}
+    if (cur.opt_field("usageMetadata") catch { _ => .None }) is .Some(um) {
+        usage.prompt_tokens = um.u64_or("promptTokenCount", 0) catch { _ => 0 }
+        usage.completion_tokens = um.u64_or("candidatesTokenCount", 0) catch { _ => 0 }
+        usage.cached_tokens = um.u64_or("cachedContentTokenCount", 0) catch { _ => 0 }
+        usage.total_tokens = um.u64_or("totalTokenCount", usage.prompt_tokens + usage.completion_tokens) catch { _ => usage.prompt_tokens + usage.completion_tokens }
+    }
+    LLMResponse { content: text, reasoning_content: reasoning, usage, done: true }
+}
+
+/// Encode an OpenAI Responses API (`/v1/responses`) request body.
+pub fn encode_responses_request(model: str, messages: [LLMMessage], max_tokens: u64 = 4096, stream: bool = false) -> str {
+    let buf = std.bytes.Bytes.new()
+    buf.push_str("{\"model\":")
+    push_json_string(mut buf, model)
+    buf.push_str(",\"max_output_tokens\":")
+    buf.push_u64(max_tokens)
+    buf.push_str(if stream { ",\"stream\":true" } else { ",\"stream\":false" })
+    buf.push_str(",\"input\":[")
+    let iw: u64 = 0
+    for m in messages {
+        if iw > 0 { buf.push_byte(',') }
+        let role = if m.role == "tool" { "user" } else { m.role.clone() }
+        buf.push_str("{\"role\":")
+        push_json_string(mut buf, role)
+        buf.push_str(",\"content\":")
+        push_json_string(mut buf, m.content)
+        buf.push_byte('}')
+        iw += 1
+    }
+    buf.push_str("]}")
+    buf.to_str() catch { _ => "{}" }
+}
+
+/// Parse an OpenAI Responses API (`/v1/responses`) JSON response.
+pub fn parse_responses_response(body: str) -> LLMResponse fails { LLMError } {
+    let cur = std.json.Cursor.new(body.trim())
+    if (cur.opt_field("error") catch { _ => .None }) is .Some(ec) {
+        let msg = ec.str_or("message", "Responses API error") catch { _ => "Responses API error" }
+        let code = ec.str_or("code", "") catch { _ => "" }
+        fail classify_provider_error(msg, code)
+    }
+    let text = cur.str_or("output_text", "") catch { _ => "" }
+    let tcs: Vec<ToolCall> = []
+    if (cur.opt_field("output") catch { _ => .None }) is .Some(out_arr) {
+        loop (i: u64 = 0) {
+            let item = out_arr.index(i) catch { _ => break }
+            let itype = item.str_or("type", "") catch { _ => "" }
+            if itype == "message" && text.is_empty() {
+                if (item.opt_field("content") catch { _ => .None }) is .Some(carr) {
+                    loop (ci: u64 = 0) {
+                        let cb = carr.index(ci) catch { _ => break }
+                        let ct = cb.str_or("type", "") catch { _ => "" }
+                        if ct == "output_text" || ct == "text" {
+                            text.push(cb.str_or("text", "") catch { _ => "" })
+                        }
+                        continue(ci + 1)
+                    }
+                }
+            } else if itype == "function_call" {
+                let id = item.str_or("call_id", item.str_or("id", "fc-${i}") catch { _ => "fc-${i}" }) catch { _ => "fc-${i}" }
+                let name = item.str_or("name", "") catch { _ => "" }
+                let fargs = item.str_or("arguments", "{}") catch { _ => "{}" }
+                if !name.is_empty() {
+                    tcs.push(ToolCall { id, call_type: "function", function: ToolFunction { name, arguments: fargs } })
+                }
+            }
+            continue(i + 1)
+        }
+    }
+    let usage = LLMUsage {}
+    if (cur.opt_field("usage") catch { _ => .None }) is .Some(u) {
+        usage.prompt_tokens = u.u64_or("input_tokens", 0) catch { _ => 0 }
+        usage.completion_tokens = u.u64_or("output_tokens", 0) catch { _ => 0 }
+        usage.total_tokens = u.u64_or("total_tokens", usage.prompt_tokens + usage.completion_tokens) catch { _ => usage.prompt_tokens + usage.completion_tokens }
+    }
+    LLMResponse { content: text, tool_calls: tcs, usage, model: cur.str_or("model", "") catch { _ => "" }, done: true }
+}
+
 /// Build an Anthropic `/v1/messages` request body from OpenAI-shaped `LLMMessage`s.
 pub fn encode_anthropic_request(model: str, messages: [LLMMessage], max_tokens: u64 = 4096, tools_json: str = "", stream: bool = false) -> str {
     let buf = std.bytes.Bytes.new()
@@ -628,8 +851,9 @@ pub fn encode_anthropic_request(model: str, messages: [LLMMessage], max_tokens: 
     buf.push_u64(max_tokens)
     buf.push_str(if stream { ",\"stream\":true" } else { ",\"stream\":false" })
     if !system_text.is_empty() {
-        buf.push_str(",\"system\":")
+        buf.push_str(",\"system\":[{\"type\":\"text\",\"text\":")
         push_json_string(mut buf, system_text)
+        buf.push_str(",\"cache_control\":{\"type\":\"ephemeral\"}}]")
     }
     if !tools_json.trim().is_empty() && tools_json.trim().starts_with("[") {
         let tj = tools_json.trim()
@@ -809,13 +1033,23 @@ pub fn LLMClient.start_stream(
         fail LLMError { kind: .Generic { code: "", message: "provider base URL is empty" } }
     }
     let anthropic = is_anthropic_proto(profile)
+    let gemini_native = is_gemini_native_proto(profile)
+    let responses_api = is_responses_proto(profile)
     let url = if anthropic {
         if base.ends_with("/v1") { "${base}/messages" } else { "${base}/v1/messages" }
+    } else if gemini_native {
+        "${base}/models/${model}:streamGenerateContent?alt=sse"
+    } else if responses_api {
+        "${base}/responses"
     } else {
         "${base}/chat/completions"
     }
     let payload = if anthropic {
         encode_anthropic_request(model, messages, max_tokens, tools_json, true)
+    } else if gemini_native {
+        encode_gemini_request(messages, max_tokens)
+    } else if responses_api {
+        encode_responses_request(model, messages, max_tokens, true)
     } else {
         encode_openai_request(model, messages, max_tokens, tools_json, c.reasoning_effort, true)
     }
@@ -869,6 +1103,36 @@ pub fn LLMClient.poll_stream(c: LLMClient) -> LLMResponse needs { std.sys.Fs } {
         if payload == "[DONE]" { continue }
         if !payload.starts_with("{") { continue }
         let cur = std.json.Cursor.new(payload)
+        // Surface inline SSE error events from OpenAI, Anthropic, or Gemini streams.
+        if (cur.opt_field("error") catch { _ => .None }) is .Some(err_obj) {
+            let emsg = err_obj.str_or("message", "stream provider error") catch { _ => "stream provider error" }
+            if content.is_empty() {
+                content = "Error: ${emsg}"
+            }
+            continue
+        }
+        // Gemini native SSE chunks (`candidates[0].content.parts`).
+        if (cur.opt_field("candidates") catch { _ => .None }) is .Some(cands) {
+            let gc0 = cands.index(0) catch { _ => cur }
+            if (gc0.opt_field("content") catch { _ => .None }) is .Some(gcont) {
+                if (gcont.opt_field("parts") catch { _ => .None }) is .Some(gparts) {
+                    loop (gi: u64 = 0) {
+                        let gp = gparts.index(gi) catch { _ => break }
+                        let gth = gp.bool_or("thought", false) catch { _ => false }
+                        let gtx = gp.str_or("text", "") catch { _ => "" }
+                        if !gtx.is_empty() {
+                            if gth { reasoning.push(gtx) } else { content.push(gtx) }
+                        }
+                        continue(gi + 1)
+                    }
+                }
+            }
+        }
+        // OpenAI Responses API SSE delta.
+        let rtype = cur.str_or("type", "") catch { _ => "" }
+        if rtype == "response.output_text.delta" {
+            content.push(cur.str_or("delta", "") catch { _ => "" })
+        }
         // OpenAI SSE chunks
         if (cur.opt_field("choices") catch { _ => .None }) is .Some(choices) {
             let ch = choices.index(0) catch { _ => continue }
@@ -1015,13 +1279,23 @@ pub fn LLMClient.chat(
         fail LLMError { kind: .Generic { code: "", message: "provider base URL is empty" } }
     }
     let anthropic = is_anthropic_proto(profile)
+    let gemini_native = is_gemini_native_proto(profile)
+    let responses_api = is_responses_proto(profile)
     let url = if anthropic {
         if base.ends_with("/v1") { "${base}/messages" } else { "${base}/v1/messages" }
+    } else if gemini_native {
+        "${base}/models/${model}:generateContent"
+    } else if responses_api {
+        "${base}/responses"
     } else {
         "${base}/chat/completions"
     }
     let payload = if anthropic {
         encode_anthropic_request(model, messages, max_tokens, tools_json, false)
+    } else if gemini_native {
+        encode_gemini_request(messages, max_tokens)
+    } else if responses_api {
+        encode_responses_request(model, messages, max_tokens, false)
     } else {
         encode_openai_request(model, messages, max_tokens, tools_json, c.reasoning_effort)
     }
@@ -1085,6 +1359,10 @@ pub fn LLMClient.chat(
     }
     if anthropic {
         parse_anthropic_response(body)?
+    } else if gemini_native {
+        parse_gemini_response(body)?
+    } else if responses_api {
+        parse_responses_response(body)?
     } else {
         parse_openai_response(body)?
     }

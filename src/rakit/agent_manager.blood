@@ -96,7 +96,25 @@ priv fn project_bucket(folder: str) -> str {
     if last.is_empty() { "General" } else { last }
 }
 
-priv fn encode_go_native_session(sess: Session) -> str {
+priv fn format_rfc3339_ns(ns: u64) -> str {
+    if ns == 0 {
+        return ""
+    }
+    let ts = std.time.Timestamp { ns: ns.to_i64() }
+    let dt = std.time.at_offset(ts, 0)
+    std.time.format_civil(dt, "%Y-%m-%dT%H:%M:%SZ")
+}
+
+priv fn current_rfc3339_fallback() -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("date")
+    cmd.args.push("-u")
+    cmd.args.push("+%Y-%m-%dT%H:%M:%SZ")
+    let out = std.sys.Process.run_status(cmd) catch { _ => return "1970-01-01T00:00:00Z" }
+    let s = out.stdout.trim()
+    if s.contains("T") && s.ends_with("Z") { s } else { "1970-01-01T00:00:00Z" }
+}
+
+pub fn encode_go_native_session(sess: Session, fallback_rfc3339: str = "1970-01-01T00:00:00Z") -> str {
     let msgs_j = "["
     for mi in 0..sess.messages.len() {
         let m = sess.messages[mi]
@@ -134,7 +152,11 @@ priv fn encode_go_native_session(sess: Session) -> str {
     }
     msgs_j = "${msgs_j}]"
     let mode_go = sess.permission_mode.as_str()
-    "{\"id\":${std.json.encode<str>(sess.id)},\"title\":${std.json.encode<str>(sess.name)},\"name\":${std.json.encode<str>(sess.name)},\"workspacePath\":${std.json.encode<str>(sess.folder)},\"model\":${std.json.encode<str>(sess.model)},\"executionMode\":${std.json.encode<str>(mode_go)},\"reasoningLevel\":${std.json.encode<str>(sess.reasoning_effort)},\"parentSessionId\":${std.json.encode<str>(sess.parent_session_id)},\"agentId\":${std.json.encode<str>(sess.agent_id)},\"updatedAt\":${sess.updated_at_ns},\"messages\":${msgs_j}}\n"
+    let updated_rfc = format_rfc3339_ns(sess.updated_at_ns)
+    if updated_rfc.is_empty() {
+        updated_rfc = if !fallback_rfc3339.trim().is_empty() { fallback_rfc3339.trim() } else { "1970-01-01T00:00:00Z" }
+    }
+    "{\"id\":${std.json.encode<str>(sess.id)},\"title\":${std.json.encode<str>(sess.name)},\"name\":${std.json.encode<str>(sess.name)},\"workspacePath\":${std.json.encode<str>(sess.folder)},\"model\":${std.json.encode<str>(sess.model)},\"executionMode\":${std.json.encode<str>(mode_go)},\"reasoningLevel\":${std.json.encode<str>(sess.reasoning_effort)},\"parentSessionId\":${std.json.encode<str>(sess.parent_session_id)},\"agentId\":${std.json.encode<str>(sess.agent_id)},\"updatedAt\":${std.json.encode<str>(updated_rfc)},\"messages\":${msgs_j}}\n"
 }
 
 /// Write Go-compatible native `~/.forge-ade/sessions/<project>/<id>.json` plus per-bucket `info.json`.
@@ -154,8 +176,7 @@ pub fn Manager.save_native_session_files(m: Manager) needs { std.sys.Fs } fails 
         if sess.messages.is_empty() && (std.sys.Fs.exists(path) ?? false) {
             continue
         }
-        // Write Go-compatible camelCase schema (`title`, `workspacePath`, `executionMode`, `toolExecutions`, `blocks`)
-        // instead of unreadable `.blood.json` sidecars; skip overwriting only when disk has strictly more messages.
+        // Write Go-compatible camelCase schema (`title`, `workspacePath`, `executionMode`, `toolExecutions`, `blocks`, RFC3339 `updatedAt`).
         if std.sys.Fs.exists(path) ?? false {
             let existing = std.sys.Fs.read_text(path) catch { _ => "" }
             if existing.trim().starts_with("{") {
@@ -176,12 +197,15 @@ pub fn Manager.save_native_session_files(m: Manager) needs { std.sys.Fs } fails 
         let json = encode_go_native_session(sess)
         std.sys.write_text("${path}.tmp", json)?
         std.sys.Fs.rename("${path}.tmp", path)?
-        let bucket_count: u64 = 0
-        for other in m.sessions {
-            if other.bot_id.trim().is_empty() && project_bucket(other.folder) == bucket {
-                bucket_count += 1
+        // Count ALL session json files on disk in this bucket (never clobber Go sessions' count!).
+        let disk_bucket_count: u64 = 0
+        let dents = std.sys.Fs.list(dir) catch { _ => [] }
+        for de in dents {
+            if !(de.kind is .Dir) && de.name.ends_with(".json") && de.name != "info.json" {
+                disk_bucket_count += 1
             }
         }
+        let bucket_count = if disk_bucket_count > 0 { disk_bucket_count } else { 1 }
         let info = "{\n  \"workspaceName\": ${std.json.encode<str>(bucket)},\n  \"projectPath\": ${std.json.encode<str>(sess.folder)},\n  \"projectName\": ${std.json.encode<str>(bucket)},\n  \"sessionCount\": ${bucket_count}\n}\n"
         let info_p = std.path.join(dir, "info.json")
         std.sys.write_text("${info_p}.tmp", info)?

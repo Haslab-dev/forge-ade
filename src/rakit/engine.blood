@@ -14,6 +14,7 @@ pub struct SessionTurnState {
     pub stream_started: bool = false
     pub stream_failed: bool = false
     pub stream_text: str = ""
+    pub last_poll_bytes: u64 = 0
     pub cancel_requested: bool = false
     pub pending_steer: Vec<str> = []
     pub pending_tool_name: str = ""
@@ -55,6 +56,7 @@ pub struct RakitEngine {
     session_allow: Vec<str> = []
     turns: Vec<SessionTurnState> = []
     checkpoint_turn: u64 = 0
+    checkpoint_turns: Map<str, u64> = Map.new()
     turn_session: str = ""
     turn_msg_id: str = ""
     turn_step: u64 = 0
@@ -63,6 +65,7 @@ pub struct RakitEngine {
     turn_extra: str = ""
     stream_started: bool = false
     stream_text: str = ""
+    last_poll_bytes: u64 = 0
 }
 
 pub fn RakitEngine.new(home: str, workspace: str) -> RakitEngine {
@@ -178,20 +181,196 @@ pub fn RakitEngine.save(e: RakitEngine) needs { std.sys.Fs } fails { std.sys.IoE
     e.agents.save()?
 }
 
-/// Execute a tool through the permission pipeline, lifecycle hooks, loop detector, and thrash alarm.
+priv fn encode_args_map_json(args: Map<str, str>) -> str {
+    let buf = std.bytes.Bytes.new()
+    buf.push_byte('{')
+    let wrote: u64 = 0
+    args.for_each { k, v =>
+        if wrote > 0 { buf.push_byte(',') }
+        forge_ade_blood.rakit.llm.push_json_string(mut buf, k)
+        buf.push_byte(':')
+        let vt = v.trim()
+        let is_raw = vt == "true" || vt == "false" || vt == "null" || vt.starts_with("{") || vt.starts_with("[")
+        if is_raw {
+            buf.push_str(vt)
+        } else {
+            forge_ade_blood.rakit.llm.push_json_string(mut buf, v)
+        }
+        wrote += 1
+    }
+    buf.push_byte('}')
+    buf.to_str() catch { _ => "{}" }
+}
+
+priv fn RakitEngine.exec_todo_tool(mut e: RakitEngine, session_id: str, args: Map<str, str>) -> forge_ade_blood.rakit.tools.ToolOutput {
+    let .Some(si) = e.agents.get_session_index(session_id) else {
+        return forge_ade_blood.rakit.tools.ToolOutput { tool: "todo", output: "session not found: ${session_id}", is_error: true }
+    }
+    let action = forge_ade_blood.rakit.permission.to_lower_ascii((args.lookup("action") ?? "").trim())
+    let raw_todos = (args.lookup("todos") ?? "").trim()
+    if raw_todos.starts_with("[") {
+        let cur = std.json.Cursor.new(raw_todos)
+        let next: Vec<forge_ade_blood.rakit.tools.TodoItem> = []
+        loop (i: u64 = 0) {
+            let it = cur.index(i) catch { _ => break }
+            let id = it.str_or("id", "t-${i + 1}") catch { _ => "t-${i + 1}" }
+            let title = it.str_or("title", it.str_or("content", "") catch { _ => "" }) catch { _ => "" }
+            let st = it.str_or("status", "pending") catch { _ => "pending" }
+            if !title.is_empty() {
+                next.push(forge_ade_blood.rakit.tools.TodoItem { id, title, status: st })
+            }
+            continue(i + 1)
+        }
+        e.agents.sessions[si].todos = next
+    } else if action == "clear" {
+        e.agents.sessions[si].todos.clear()
+    } else if action == "complete" || action == "done" || action == "update" {
+        let target_id = (args.lookup("id") ?? "").trim()
+        let target_title = (args.lookup("title") ?? "").trim()
+        let next_status = if action == "update" {
+            let s = (args.lookup("status") ?? "in_progress").trim()
+            if s.is_empty() { "in_progress" } else { s }
+        } else {
+            "completed"
+        }
+        let updated = false
+        for ti in 0..e.agents.sessions[si].todos.len() {
+            if (!target_id.is_empty() && e.agents.sessions[si].todos[ti].id == target_id)
+                || (!target_title.is_empty() && e.agents.sessions[si].todos[ti].title == target_title) {
+                e.agents.sessions[si].todos[ti].status = next_status.clone()
+                updated = true
+            }
+        }
+        if !updated && !target_title.is_empty() {
+            let nid = if target_id.is_empty() { "t-${e.agents.sessions[si].todos.len() + 1}" } else { target_id }
+            e.agents.sessions[si].todos.push(forge_ade_blood.rakit.tools.TodoItem { id: nid, title: target_title, status: next_status })
+        }
+    } else if action == "add" || (action.is_empty() && !(args.lookup("title") ?? "").trim().is_empty()) {
+        let title = (args.lookup("title") ?? "").trim()
+        if !title.is_empty() {
+            let nid = (args.lookup("id") ?? "").trim()
+            let id = if nid.is_empty() { "t-${e.agents.sessions[si].todos.len() + 1}" } else { nid }
+            let st = (args.lookup("status") ?? "pending").trim()
+            e.agents.sessions[si].todos.push(forge_ade_blood.rakit.tools.TodoItem { id, title, status: if st.is_empty() { "pending" } else { st } })
+        }
+    }
+    e.bus.publish(forge_ade_blood.rakit.events.Event.new(forge_ade_blood.rakit.events.AGENT_TASK_UPDATE, session_id))
+    let lines: Vec<str> = []
+    for td in e.agents.sessions[si].todos {
+        lines.push("[${td.status}] ${td.id}: ${td.title}")
+    }
+    forge_ade_blood.rakit.tools.ToolOutput {
+        tool: "todo",
+        output: if lines.is_empty() { "(todo list is empty)" } else { std.text.join(lines, "\n") },
+    }
+}
+
+priv fn RakitEngine.exec_web_search_tool(e: RakitEngine, args: Map<str, str>) -> forge_ade_blood.rakit.tools.ToolOutput needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let query = (args.lookup("query") ?? "").trim()
+    if query.is_empty() {
+        return forge_ade_blood.rakit.tools.ToolOutput { tool: "web_search", output: "missing required parameter: query", is_error: true }
+    }
+    let q_enc = query.replace(" ", "+")
+    let exa_key = std.sys.Env.var("EXA_API_KEY") ?? ""
+    if !exa_key.trim().is_empty() {
+        let cfg_p = forge_ade_blood.core.fsutil.temp_path("exa", "curlcfg")
+        let cfg = "url = \"https://api.exa.ai/search\"\nheader = \"Content-Type: application/json\"\nheader = ${std.json.encode<str>("x-api-key: ${exa_key.trim()}")}\n"
+        if (try std.sys.write_text(cfg_p, cfg)) is .Ok(_) {
+            let cmd = std.sys.command("curl")
+            cmd.args.push("-sS")
+            cmd.args.push("--max-time")
+            cmd.args.push("15")
+            cmd.args.push("-K")
+            cmd.args.push(cfg_p.clone())
+            cmd.args.push("-d")
+            cmd.args.push("{\"query\":${std.json.encode<str>(query)},\"numResults\":5}")
+            let out = try std.sys.Process.run_status(cmd)
+            std.sys.Fs.remove(cfg_p) catch { _ => {} }
+            if out is .Ok(o) && !o.stdout.trim().is_empty() {
+                return forge_ade_blood.rakit.tools.ToolOutput { tool: "web_search", output: forge_ade_blood.core.fsutil.clip_utf8(o.stdout, 16384) }
+            }
+        }
+    }
+    let ddg_url = "https://html.duckduckgo.com/html/?q=${q_enc}"
+    match forge_ade_blood.rakit.tools_ext.web_fetch(ddg_url, 16384) {
+        .Ok(html) => forge_ade_blood.rakit.tools.ToolOutput { tool: "web_search", output: html },
+        .Err(err) => forge_ade_blood.rakit.tools.ToolOutput { tool: "web_search", output: err, is_error: true },
+    }
+}
+
+priv fn RakitEngine.exec_spawn_subagent(
+    mut e: RakitEngine,
+    parent_session_id: str,
+    args: Map<str, str>,
+) -> forge_ade_blood.rakit.tools.ToolOutput needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let prompt = (args.lookup("prompt") ?? "").trim()
+    if prompt.is_empty() {
+        return forge_ade_blood.rakit.tools.ToolOutput { tool: "spawn_subagent", output: "missing required parameter: prompt", is_error: true }
+    }
+    let role = (args.lookup("role") ?? "research").trim()
+    let title = (args.lookup("title") ?? "Subagent (${role})").trim()
+    let child = e.agents.create_session(role, e.workspace, title)
+    if e.agents.get_session_index(child.id) is .Some(ci) {
+        e.agents.sessions[ci].parent_session_id = parent_session_id.clone()
+        if e.agents.get_session(parent_session_id) is .Some(ps) {
+            if !ps.model.is_empty() {
+                e.agents.sessions[ci].model = ps.model.clone()
+            }
+        }
+    }
+    e.swarm.register(forge_ade_blood.rakit.orchestration.SwarmMember {
+        id: child.id.clone(),
+        role: role.clone(),
+        persona: role.clone(),
+        status: "running",
+        model: child.model.clone(),
+    })
+    e.bus.publish(forge_ade_blood.rakit.events.Event.new(forge_ade_blood.rakit.events.AGENT_SUBAGENT_UPDATE, child.id.clone())
+        .with_data("parent_session_id", parent_session_id.clone())
+        .with_data("role", role.clone()))
+    let reply = e.agents.send_message(child.id, prompt, e.llm, mut e.bus, e.build_system_extra_context())
+    for mi in 0..e.swarm.members.len() {
+        if e.swarm.members[mi].id == child.id {
+            e.swarm.members[mi].status = "done"
+        }
+    }
+    e.bus.publish(forge_ade_blood.rakit.events.Event.new(forge_ade_blood.rakit.events.AGENT_SUBAGENT_UPDATE, child.id.clone())
+        .with_data("status", "done"))
+    forge_ade_blood.rakit.tools.ToolOutput {
+        tool: "spawn_subagent",
+        output: "[subagent ${child.id} (${role})]\n${forge_ade_blood.core.fsutil.clip_utf8(reply, 16384)}",
+    }
+}
+
+/// Execute a tool (core or `mcp__*`) through the permission pipeline, lifecycle hooks, loop detector, and thrash alarm.
 pub fn RakitEngine.execute_tool_checked(
     mut e: RakitEngine,
     session_id: str,
     tool_name: str,
     args: Map<str, str>,
     perm_mode: forge_ade_blood.rakit.permission.Mode,
-) -> forge_ade_blood.rakit.tools.ToolOutput needs { std.sys.Fs, std.sys.Process } {
+) -> forge_ade_blood.rakit.tools.ToolOutput needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let canon = e.tools.resolve_name(tool_name)
-    let .Some(spec) = e.tools.lookup(canon) else {
-        return forge_ade_blood.rakit.tools.ToolOutput {
-            tool: canon,
-            output: "unknown tool: $tool_name",
-            is_error: true,
+    let mcp_route = e.mcp.find_tool_route(canon)
+    let spec = match e.tools.lookup(canon) {
+        .Some(s) => s,
+        .None => {
+            if mcp_route.is_some() {
+                forge_ade_blood.rakit.tools.ToolSpec {
+                    name: canon.clone(),
+                    description: "MCP server tool",
+                    needs_approval: true,
+                    side_effect_scope: "mcp",
+                    category: "mcp",
+                    is_mcp: true,
+                }
+            } else {
+                return forge_ade_blood.rakit.tools.ToolOutput {
+                    tool: canon,
+                    output: "unknown tool: $tool_name",
+                    is_error: true,
+                }
+            }
         }
     }
 
@@ -267,24 +446,85 @@ pub fn RakitEngine.execute_tool_checked(
         }
     }
 
-    // 4. Capture restorable checkpoint before mutating filesystem tools
-    if !e.home.is_empty() && (canon == "write" || canon == "edit") {
+    // 4. Capture restorable checkpoint before mutating filesystem tools (per-session counter + active sync)
+    if !e.home.is_empty() && (canon == "write" || canon == "edit" || canon == "multi_edit") {
         if args.lookup("path") is .Some(target_path) {
             let cm = forge_ade_blood.rakit.checkpoint.Manager.new(e.home, e.workspace, session_id)
-            let next_turn = e.checkpoint_turn + 1
+            let cur_turn = e.checkpoint_turns.lookup(session_id) ?? 0
+            let next_turn = cur_turn + 1
             let paths: Vec<str> = [target_path.clone()]
             if (try cm.capture(next_turn, paths)) is .Ok(_) {
+                e.checkpoint_turns.insert(session_id.clone(), next_turn)
                 e.checkpoint_turn = next_turn
             }
         }
     }
 
-    // 5. Emit start, run tool, record loop/thrash, emit end
+    // 5. Emit start, run tool (MCP / session-bound / core), record loop/thrash, emit end
     let ev_start = forge_ade_blood.rakit.events.Event.new(forge_ade_blood.rakit.events.AGENT_TOOL_START, session_id)
         .with_data("name", canon.clone())
     e.bus.publish(move ev_start)
 
-    let out = e.tools.execute(canon, args, e.workspace)
+    let out = if mcp_route is .Some((srv, rtool)) {
+        let ajson = encode_args_map_json(args)
+        match e.mcp.call_tool(srv, rtool, ajson) {
+            .Ok(txt) => forge_ade_blood.rakit.tools.ToolOutput { tool: canon.clone(), output: forge_ade_blood.core.fsutil.clip_utf8(txt, 65536) },
+            .Err(err) => forge_ade_blood.rakit.tools.ToolOutput { tool: canon.clone(), output: err, is_error: true },
+        }
+    } else if canon == "todo" {
+        e.exec_todo_tool(session_id, args)
+    } else if canon == "ask" {
+        let q = args.lookup("question") ?? ""
+        if e.agents.get_session_index(session_id) is .Some(si) {
+            e.agents.sessions[si].state = .WaitingApproval
+        }
+        e.bus.publish(forge_ade_blood.rakit.events.Event.new(forge_ade_blood.rakit.events.AGENT_ASK, session_id).with_data("question", q.clone()))
+        forge_ade_blood.rakit.tools.ToolOutput { tool: "ask", output: "APPROVAL_REQUIRED: ASK:${q}" }
+    } else if canon == "memory_read" {
+        let q = args.lookup("query") ?? ""
+        let hits = e.memory.search(q)
+        let lines: Vec<str> = []
+        for h in hits {
+            lines.push("- [${h.scope}/${h.category}] ${h.key}: ${h.content}")
+        }
+        forge_ade_blood.rakit.tools.ToolOutput { tool: "memory_read", output: if lines.is_empty() { "(no memories found)" } else { std.text.join(lines, "\n") } }
+    } else if canon == "memory_write" {
+        let k = (args.lookup("key") ?? "").trim()
+        let v = args.lookup("content") ?? ""
+        let cat = (args.lookup("category") ?? "project").trim()
+        let scope = if (args.lookup("scope") ?? "").trim() == "global" { "global" } else { "workspace" }
+        if k.is_empty() {
+            forge_ade_blood.rakit.tools.ToolOutput { tool: "memory_write", output: "missing required parameter: key", is_error: true }
+        } else {
+            e.memory.save_entry(forge_ade_blood.rakit.memory.Entry { id: "", key: k.clone(), content: v.clone(), category: cat, scope: scope.clone() }, 0)
+            let _ = try e.memory.persist_scope(scope)
+            forge_ade_blood.rakit.tools.ToolOutput { tool: "memory_write", output: "saved memory '${k}' (${scope})" }
+        }
+    } else if canon == "load_skill" {
+        let sname = (args.lookup("name") ?? "").trim()
+        match e.skills.get(sname) {
+            .Some(sk) => forge_ade_blood.rakit.tools.ToolOutput { tool: "load_skill", output: "# Skill: ${sk.name}\n${sk.body}" },
+            .None => forge_ade_blood.rakit.tools.ToolOutput { tool: "load_skill", output: "skill not found: ${sname}", is_error: true },
+        }
+    } else if canon == "web_search" {
+        e.exec_web_search_tool(args)
+    } else if canon == "spawn_subagent" {
+        e.exec_spawn_subagent(session_id, args)
+    } else {
+        let unread_hint = ""
+        if canon == "edit" || canon == "multi_edit" {
+            if args.lookup("path") is .Some(ep) {
+                if !e.file_state.was_read(ep) {
+                    unread_hint = " (note: file was not read earlier in this session)"
+                }
+            }
+        }
+        let res = e.tools.execute(canon, args, e.workspace)
+        if !res.is_error && !unread_hint.is_empty() {
+            res.output = "${res.output}${unread_hint}"
+        }
+        res
+    }
     e.telemetry.record_tool(canon, !out.is_error, 0)
     if !out.is_error && (canon == "read" || canon == "read_file") {
         if args.lookup("path") is .Some(rp) {
@@ -310,10 +550,11 @@ pub fn RakitEngine.execute_tool_checked(
 
 /// Restore the most recent file checkpoint captured for `session_id` (`/undo`).
 pub fn RakitEngine.undo_last_checkpoint(mut e: RakitEngine, session_id: str) -> str needs { std.sys.Fs } {
-    if e.home.is_empty() || e.checkpoint_turn == 0 {
+    let cur = e.checkpoint_turns.lookup(session_id) ?? e.checkpoint_turn
+    if e.home.is_empty() || cur == 0 {
         return "No file checkpoints available to undo."
     }
-    let turn = e.checkpoint_turn
+    let turn = cur
     let cm = forge_ade_blood.rakit.checkpoint.Manager.new(e.home, e.workspace, session_id)
     let snap = cm.load(turn) catch {
         _ => return "Checkpoint #$turn not found for session '$session_id'."
@@ -321,7 +562,9 @@ pub fn RakitEngine.undo_last_checkpoint(mut e: RakitEngine, session_id: str) -> 
     cm.restore(snap) catch {
         _ => return "Failed to restore checkpoint #$turn."
     }
-    e.checkpoint_turn -= 1
+    let next = cur - 1
+    e.checkpoint_turns.insert(session_id.clone(), next)
+    e.checkpoint_turn = next
     "Restored checkpoint #$turn (${snap.files.len()} file(s))."
 }
 
@@ -351,13 +594,14 @@ pub fn RakitEngine.run_prompt(
     e.agents.send_message(sess.id, prompt, e.llm, mut e.bus, extra)
 }
 
-/// Build OpenAI `tools` JSON array from the registered RakitKode tools.
+/// Build OpenAI `tools` JSON array from core RakitKode tools PLUS discovered MCP server tools.
 pub fn RakitEngine.tools_openai_json(e: RakitEngine) -> str {
     let defs = e.tools.definitions()
     let buf = std.bytes.Bytes.new()
     buf.push_byte('[')
+    let emitted: u64 = 0
     for i in 0..defs.len() {
-        if i > 0 { buf.push_byte(',') }
+        if emitted > 0 { buf.push_byte(',') }
         let d = defs[i]
         buf.push_str("{\"type\":\"function\",\"function\":{\"name\":")
         forge_ade_blood.rakit.llm.push_json_string(mut buf, d.name)
@@ -367,9 +611,30 @@ pub fn RakitEngine.tools_openai_json(e: RakitEngine) -> str {
         let pj = if d.parameters_json.trim().is_empty() { "{\"type\":\"object\",\"properties\":{}}" } else { d.parameters_json.trim() }
         buf.push_str(pj)
         buf.push_str("}}")
+        emitted += 1
+    }
+    let mcp_tools = e.mcp.all_tools()
+    for mt in mcp_tools {
+        if emitted > 0 { buf.push_byte(',') }
+        let exposed = forge_ade_blood.rakit.mcp.exposed_tool_name(mt.server_name, mt.name)
+        let desc = if mt.description.is_empty() { "MCP tool ${mt.name} from ${mt.server_name}" } else { "[MCP:${mt.server_name}] ${mt.description}" }
+        let pj = if mt.input_schema_json.trim().starts_with("{") { mt.input_schema_json.trim() } else { "{\"type\":\"object\",\"properties\":{}}" }
+        buf.push_str("{\"type\":\"function\",\"function\":{\"name\":")
+        forge_ade_blood.rakit.llm.push_json_string(mut buf, exposed)
+        buf.push_str(",\"description\":")
+        forge_ade_blood.rakit.llm.push_json_string(mut buf, desc)
+        buf.push_str(",\"parameters\":")
+        buf.push_str(pj)
+        buf.push_str("}}")
+        emitted += 1
     }
     buf.push_byte(']')
     buf.to_str() catch { _ => "[]" }
+}
+
+/// Drain recent events from `e.bus` so UI/telemetry subscribers can react to live engine events.
+pub fn RakitEngine.recent_events(e: RakitEngine, event_type: str = "", limit: u64 = 50) -> Vec<forge_ade_blood.rakit.events.Event> {
+    e.bus.recent(event_type, limit)
 }
 
 /// Parse ALL top-level JSON arguments (strings, numbers, booleans, nested objects/arrays) + normalize common aliases.
@@ -521,7 +786,7 @@ pub fn RakitEngine.cancel_turn(mut e: RakitEngine, session_id: str) needs { std.
 }
 
 /// Approve a pending `.Ask` tool on `session_id`, execute it, and optionally add it to `session_allow`.
-pub fn RakitEngine.approve_pending_tool(mut e: RakitEngine, session_id: str, always_allow: bool) -> bool needs { std.sys.Fs, std.sys.Process } {
+pub fn RakitEngine.approve_pending_tool(mut e: RakitEngine, session_id: str, always_allow: bool) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let ti_opt: Option<u64> = .None
     for i in 0..e.turns.len() {
         if e.turns[i].session_id == session_id && !e.turns[i].pending_tool_name.is_empty() {
@@ -724,6 +989,16 @@ pub fn RakitEngine.begin_turn(mut e: RakitEngine, session_id: str, prompt: str, 
             }
         }
     }
+    let hook_pre = e.hooks.run(forge_ade_blood.rakit.hooks.USER_PROMPT_SUBMIT, "", session_id)
+    if hook_pre.blocked {
+        e.agents.sessions[idx].state = .Error
+        e.agents.sessions[idx].last_error = hook_pre.reason.clone()
+        e.agents.append_assistant_message(session_id, "Error: blocked by UserPromptSubmit hook: ${hook_pre.reason}")
+        return
+    }
+    if e.agents.sessions[idx].messages.is_empty() {
+        let _ = e.hooks.run(forge_ade_blood.rakit.hooks.SESSION_START, "", session_id)
+    }
     if !already {
         e.agents.append_user_message(session_id, prompt)
     }
@@ -743,8 +1018,37 @@ pub fn RakitEngine.begin_turn(mut e: RakitEngine, session_id: str, prompt: str, 
     e.turn_started_ms = now_epoch_ms()
     e.turn_extra = extra_context.clone()
     e.turn_wire = e.agents.sessions[idx].to_llm_messages(extra_context)
+    // Auto-compact wire context using harness estimator + PreCompact hook when approaching model limit.
+    let est_tokens: u64 = 0
+    for wm in e.turn_wire {
+        est_tokens += forge_ade_blood.rakit.harness.estimate_tokens(wm.content)
+    }
+    let model_ctx = forge_ade_blood.rakit.llm.context_window_for(e.agents.sessions[idx].model)
+    e.harness.compaction.max_context_tokens = model_ctx
+    e.harness.turn_count += 1
+    if forge_ade_blood.rakit.harness.should_compact(est_tokens, e.harness.compaction) && e.turn_wire.len() > e.harness.compaction.keep_recent_messages + 1 {
+        let _ = e.hooks.run(forge_ade_blood.rakit.hooks.PRE_COMPACT, "", session_id)
+        let texts: Vec<str> = []
+        for wm in e.turn_wire { texts.push("${wm.role}: ${forge_ade_blood.core.fsutil.clip_utf8(wm.content, 200)}") }
+        let compacted = forge_ade_blood.rakit.harness.compact_text_history(texts, e.harness.compaction.keep_recent_messages)
+        let next_wire: Vec<forge_ade_blood.rakit.llm.LLMMessage> = []
+        if !e.turn_wire.is_empty() && e.turn_wire[0].role == "system" {
+            next_wire.push(e.turn_wire[0].clone())
+        }
+        if !compacted.is_empty() {
+            next_wire.push(forge_ade_blood.rakit.llm.LLMMessage { role: "system", content: compacted[0].clone() })
+        }
+        let keep_start = e.turn_wire.len() - e.harness.compaction.keep_recent_messages
+        for wi in keep_start..e.turn_wire.len() {
+            next_wire.push(e.turn_wire[wi].clone())
+        }
+        e.turn_wire = next_wire
+        e.harness.compaction_count += 1
+        e.bus.publish(forge_ade_blood.rakit.events.Event.new(forge_ade_blood.rakit.events.AGENT_COMPACTION, session_id))
+    }
     e.stream_started = false
     e.stream_text = ""
+    e.last_poll_bytes = 0
     // Register in per-session concurrent turn pool (replaces prior entry for this session_id only).
     let next_turns: Vec<SessionTurnState> = []
     for t in e.turns {
@@ -822,8 +1126,16 @@ pub fn RakitEngine.step_turn(mut e: RakitEngine) -> bool needs { std.sys.Env, st
         }
         if stream_ok {
             e.stream_started = true
+            e.last_poll_bytes = 0
             return true
         }
+    }
+    if stream_ok && !e.llm.stream_done_exists() {
+        let cur_len = e.llm.stream_output_len()
+        if cur_len == e.last_poll_bytes {
+            return true
+        }
+        e.last_poll_bytes = cur_len
     }
     let polled = if stream_ok { e.llm.poll_stream() } else { forge_ade_blood.rakit.llm.LLMResponse { done: true } }
     if stream_ok && !polled.done {
@@ -881,6 +1193,15 @@ pub fn RakitEngine.step_turn(mut e: RakitEngine) -> bool needs { std.sys.Env, st
     }
     e.stream_started = false
     e.stream_text = ""
+    e.last_poll_bytes = 0
+    // Extract `<think>...</think>` blocks if provider didn't return separate `reasoning_content`.
+    if resp.reasoning_content.is_empty() && resp.content.contains("<think>") {
+        let scanned = forge_ade_blood.rakit.harness.scan_thoughts(resp.content)
+        if scanned.has_thinking {
+            resp.reasoning_content = scanned.thinking
+            resp.content = scanned.visible
+        }
+    }
     e.agents.sessions[idx].prompt_tokens += resp.usage.prompt_tokens
     e.agents.sessions[idx].completion_tokens += resp.usage.completion_tokens
     e.agents.sessions[idx].estimated_cost_usd += forge_ade_blood.rakit.llm.estimate_cost(model, resp.usage.prompt_tokens, resp.usage.completion_tokens, resp.usage.cached_tokens)
@@ -1009,6 +1330,7 @@ pub fn RakitEngine.finish_turn(mut e: RakitEngine) needs { std.sys.Process, std.
     }
     if e.assistant_msg_index(idx) is .Some(mi) && !waiting_approval {
         let finished = now_epoch_ms()
+        e.agents.sessions[idx].updated_at_ns = finished * 1_000_000
         let elapsed = if finished >= e.turn_started_ms && e.turn_started_ms > 0 { finished - e.turn_started_ms } else { 1000 }
         let dur_ms = if elapsed < 1000 { 1000 } else { elapsed }
         e.agents.sessions[idx].messages[mi].duration_ms = dur_ms
@@ -1046,6 +1368,17 @@ pub fn RakitEngine.finish_turn(mut e: RakitEngine) needs { std.sys.Process, std.
     e.agents.save() catch { _ => {} }
     if !waiting_approval {
         let _ = e.hooks.run(forge_ade_blood.rakit.hooks.STOP, "", e.turn_session)
+        if e.goal.status == .Active {
+            let last_txt = if !e.agents.sessions[idx].messages.is_empty() {
+                e.agents.sessions[idx].messages[e.agents.sessions[idx].messages.len() - 1].text()
+            } else { "" }
+            let gs = e.goal.inspect_output(last_txt)
+            if gs == .Completed {
+                e.bus.publish(forge_ade_blood.rakit.events.Event.new(forge_ade_blood.rakit.events.AGENT_GOAL_MET, e.turn_session))
+            } else if e.goal.step() {
+                e.bus.publish(forge_ade_blood.rakit.events.Event.new(forge_ade_blood.rakit.events.AGENT_GOAL_CONTINUE, e.turn_session))
+            }
+        }
     }
     e.bus.publish(forge_ade_blood.rakit.events.Event.new(forge_ade_blood.rakit.events.AGENT_TURN_END, e.turn_session))
     e.turn_session = ""
@@ -1114,6 +1447,7 @@ pub fn RakitEngine.step_all_turns(mut e: RakitEngine) -> u64 needs { std.sys.Env
         e.turn_extra = e.turns[ti].extra.clone()
         e.stream_started = e.turns[ti].stream_started
         e.stream_text = e.turns[ti].stream_text.clone()
+        e.last_poll_bytes = e.turns[ti].last_poll_bytes
         let more = e.step_turn()
         if more {
             for j in 0..e.turns.len() {
@@ -1122,6 +1456,7 @@ pub fn RakitEngine.step_all_turns(mut e: RakitEngine) -> u64 needs { std.sys.Env
                     e.turns[j].wire = e.turn_wire.clone()
                     e.turns[j].stream_started = e.stream_started
                     e.turns[j].stream_text = e.stream_text.clone()
+                    e.turns[j].last_poll_bytes = e.last_poll_bytes
                     break
                 }
             }

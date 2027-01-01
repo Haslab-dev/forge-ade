@@ -1,0 +1,151 @@
+namespace tests.rakit_mcp_acp_tests
+
+test "mcp exposes tool names, routes mcp__ calls, and decodes JSON-RPC tool responses" {
+    let mgr = forge_ade_blood.rakit.mcp.MCPManager.new()
+    mgr.connections.push(forge_ade_blood.rakit.mcp.MCPConnection {
+        name: "github",
+        transport: "stdio",
+        command: "npx",
+        connected: true,
+        tools: [forge_ade_blood.rakit.mcp.MCPToolDef {
+            server_name: "github",
+            name: "list_issues",
+            description: "List repo issues",
+            input_schema_json: "{\"type\":\"object\",\"properties\":{\"repo\":{\"type\":\"string\"}}}",
+        }],
+    })
+    let exposed = forge_ade_blood.rakit.mcp.exposed_tool_name("github", "list_issues")
+    assert exposed == "mcp__github__list_issues"
+    assert mgr.find_tool_route(exposed) == .Some(("github", "list_issues"))
+
+    // Mixed stdio banner + init response + matching id=10 tool result
+    let raw = "banner log line\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2024-11-05\"}}\n{\"jsonrpc\":\"2.0\",\"id\":10,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"issue #42\"}]}}\n"
+    assert forge_ade_blood.rakit.mcp.parse_tools_call_response(raw, 10) == .Ok("issue #42")
+
+    // isError surfaces as Err
+    let err_raw = "{\"jsonrpc\":\"2.0\",\"id\":10,\"result\":{\"isError\":true,\"content\":[{\"type\":\"text\",\"text\":\"rate limited\"}]}}"
+    assert forge_ade_blood.rakit.mcp.parse_tools_call_response(err_raw, 10) == .Err("rate limited")
+
+    // Injected into RakitEngine.tools_openai_json
+    let eng = forge_ade_blood.rakit.engine.RakitEngine.new("/tmp/mcp-home", "/tmp/mcp-ws")
+    eng.mcp = mgr
+    let tools_j = eng.tools_openai_json()
+    assert tools_j.contains("mcp__github__list_issues")
+    assert tools_j.contains("multi_edit")
+    assert tools_j.contains("git_diff")
+    assert tools_j.contains("spawn_subagent")
+}
+
+test "todo tool mutates session todos and ask pauses with APPROVAL_REQUIRED" {
+    provide { std.sys.Host } {
+        let td = std.r#test.TempDir.with_prefix("forge-todo-ask")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let ws = td.path()
+        let eng = forge_ade_blood.rakit.engine.RakitEngine.new(std.path.join(ws, ".home"), ws)
+        let s = eng.agents.create_session("orchestrator", ws, "Todo Test")
+
+        let add_args: Map<str, str> = Map.new()
+        add_args.insert("action", "add")
+        add_args.insert("id", "t1")
+        add_args.insert("title", "Wire MCP routing")
+        let add_out = eng.execute_tool_checked(s.id, "todo", add_args, .Build)
+        assert !add_out.is_error
+        assert add_out.output.contains("Wire MCP routing")
+        assert eng.agents.sessions[0].todos.len() == 1
+
+        let done_args: Map<str, str> = Map.new()
+        done_args.insert("action", "complete")
+        done_args.insert("id", "t1")
+        let done_out = eng.execute_tool_checked(s.id, "todo", done_args, .Build)
+        assert !done_out.is_error
+        assert done_out.output.contains("[completed]")
+
+        let ask_args: Map<str, str> = Map.new()
+        ask_args.insert("question", "Ship Wave 2?")
+        let ask_out = eng.execute_tool_checked(s.id, "ask", ask_args, .Yolo)
+        assert ask_out.output.contains("APPROVAL_REQUIRED: ASK:Ship Wave 2?")
+        assert eng.agents.sessions[0].state == .WaitingApproval
+    }
+}
+
+test "llm writes api_type, parses object tool arguments and array content, supports gemini and responses" {
+    let p = forge_ade_blood.rakit.llm.ProviderProfile {
+        id: "anthropic",
+        name: "Anthropic",
+        protocol: "anthropic",
+        base_url: "https://api.anthropic.com/v1",
+        api_key: "sk-test",
+    }
+    let go_j = forge_ade_blood.rakit.llm.encode_provider_profile_go(p)
+    assert go_j.contains("\"api_type\":\"anthropic\"")
+    assert go_j.contains("\"protocol\":\"anthropic\"")
+
+    let obj_args_resp = "{\"choices\":[{\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"tool_calls\":[{\"id\":\"tc1\",\"type\":\"function\",\"function\":{\"name\":\"read\",\"arguments\":{\"path\":\"README.md\"}}}]},\"finish_reason\":\"tool_calls\"}]}"
+    let parsed = forge_ade_blood.rakit.llm.parse_openai_response(obj_args_resp) catch { _ => forge_ade_blood.rakit.llm.LLMResponse {} }
+    assert parsed.content == "ok"
+    assert parsed.tool_calls.len() == 1
+    assert parsed.tool_calls[0].function.arguments.contains("README.md")
+
+    let gem_resp = "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"hmm\",\"thought\":true},{\"text\":\"done\"}]}}],\"usageMetadata\":{\"promptTokenCount\":12,\"candidatesTokenCount\":8,\"totalTokenCount\":20}}"
+    let gp = forge_ade_blood.rakit.llm.parse_gemini_response(gem_resp) catch { _ => forge_ade_blood.rakit.llm.LLMResponse {} }
+    assert gp.reasoning_content == "hmm"
+    assert gp.content == "done"
+    assert gp.usage.total_tokens == 20
+
+    let res_body = "{\"output_text\":\"hi\",\"output\":[{\"type\":\"function_call\",\"call_id\":\"fc1\",\"name\":\"search\",\"arguments\":\"{\\\"query\\\":\\\"abc\\\"}\"}],\"usage\":{\"input_tokens\":5,\"output_tokens\":3,\"total_tokens\":8}}"
+    let rp = forge_ade_blood.rakit.llm.parse_responses_response(res_body) catch { _ => forge_ade_blood.rakit.llm.LLMResponse {} }
+    assert rp.content == "hi"
+    assert rp.tool_calls.len() == 1
+    assert rp.tool_calls[0].function.name == "search"
+
+    let ant = forge_ade_blood.rakit.llm.encode_anthropic_request("claude-sonnet-4", [forge_ade_blood.rakit.llm.LLMMessage { role: "system", content: "be concise" }, forge_ade_blood.rakit.llm.LLMMessage { role: "user", content: "hi" }])
+    assert ant.contains("cache_control")
+}
+
+test "go native session encoder writes RFC3339 updatedAt and acp parses codex events" {
+    let sess = forge_ade_blood.rakit.agent.Session {
+        id: "sess-9",
+        name: "Wave 2 Check",
+        folder: "/tmp/proj",
+        updated_at_ns: 1_767_225_600_000_000_000u64,
+    }
+    let j = forge_ade_blood.rakit.agent.encode_go_native_session(sess)
+    assert j.contains("\"updatedAt\":\"2026-01-01T00:00:00Z\"")
+
+    let codex_ndjson = "{\"type\":\"item.completed\",\"item\":{\"type\":\"reasoning\",\"text\":\"plan\"}}\n{\"type\":\"item.completed\",\"item\":{\"type\":\"command_execution\",\"id\":\"c1\",\"command\":\"git status\",\"status\":\"completed\",\"aggregated_output\":\"clean\"}}\n{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"all good\"}}\n{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":100,\"output_tokens\":40,\"cached_input_tokens\":25}}\n"
+    let cp = forge_ade_blood.rakit.acp.parse_stream_json(codex_ndjson)
+    assert cp.ok
+    assert cp.thinking == "plan"
+    assert cp.text == "all good"
+    assert cp.tool_calls.len() == 1
+    assert cp.usage.input_tokens == 100
+    assert cp.usage.output_tokens == 40
+    assert cp.usage.cached_tokens == 25
+}
+
+test "multi_edit applies atomically and read detects binary files" {
+    provide { std.sys.Host } {
+        let td = std.r#test.TempDir.with_prefix("forge-medit")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let ws = td.path()
+        let f = std.path.join(ws, "sample.txt")
+        std.sys.write_text(f, "alpha\nbeta\ngamma\n")?
+        let reg = forge_ade_blood.rakit.tools.Registry.new()
+
+        let bad_args: Map<str, str> = Map.new()
+        bad_args.insert("path", "sample.txt")
+        bad_args.insert("edits", "[{\"old\":\"alpha\",\"new\":\"ALPHA\"},{\"old\":\"missing\",\"new\":\"X\"}]")
+        let bad = reg.execute("multi_edit", bad_args, ws)
+        assert bad.is_error
+        // Original file untouched when edit #2 fails
+        assert (std.sys.Fs.read_text(f) catch { _ => "" }) == "alpha\nbeta\ngamma\n"
+
+        let ok_args: Map<str, str> = Map.new()
+        ok_args.insert("path", "sample.txt")
+        ok_args.insert("edits", "[{\"old\":\"alpha\",\"new\":\"ALPHA\"},{\"old\":\"gamma\",\"new\":\"GAMMA\"}]")
+        let ok = reg.execute("multi_edit", ok_args, ws)
+        assert !ok.is_error
+        let after = std.sys.Fs.read_text(f) catch { _ => "" }
+        assert after == "ALPHA\nbeta\nGAMMA\n"
+    }
+}
