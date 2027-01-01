@@ -186,7 +186,8 @@ pub fn draw_board_surface(
         forge_ade_blood.ui.kit.separator_h(mut v, "bd-sep", kt)
 
         if s.board_view_mode == .List {
-            v.scroll("bd-list", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
+            let st_bdl = v.style(ui.Style { clip_children: true, overscroll: .Stretch })
+            v.scroll("bd-list", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.all(16.0), style: st_bdl }) { mut v =>
                 let shown: u64 = 0
                 for t in s.eng.board.tasks {
                     if !task_matches_filters(t, s.board_search, s.board_priority_filter) { continue }

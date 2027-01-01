@@ -80,6 +80,9 @@ pub const FACE_GEIST_BOLD: u8 = 20
 pub const FACE_GEIST_MONO_MEDIUM: u8 = 21
 pub const FACE_GEIST_MONO_SEMIBOLD: u8 = 22
 pub const FACE_GEIST_MONO_BOLD: u8 = 23
+pub const FACE_GEIST_ITALIC: u8 = 24
+pub const FACE_GEIST_BOLD_ITALIC: u8 = 25
+pub const FACE_GEIST_MONO_ITALIC: u8 = 26
 
 // ForgeADE v2 Line-Height multipliers (exact match to `app/native/pkg/theme/theme.go:46` & `editor_theme.go:150`).
 pub const LINE_HEIGHT_TIGHT: f32 = 1.25
@@ -287,16 +290,16 @@ pub struct ColorPalette {
     full_access: u32 = 0xF97316
     hud_bg: u32
     gutter: u32
-    graph_0: u32 = 0x38BDF8
-    graph_1: u32 = 0xA78BFA
+    graph_0: u32 = 0xA78BFA
+    graph_1: u32 = 0x22D3EE
     graph_2: u32 = 0x34D399
     graph_3: u32 = 0xFBBF24
-    graph_4: u32 = 0xF472B6
-    graph_5: u32 = 0xFB923C
-    graph_6: u32 = 0x2DD4BF
-    graph_7: u32 = 0x818CF8
-    graph_8: u32 = 0xA3E635
-    graph_9: u32 = 0xE879F9
+    graph_4: u32 = 0xFB7185
+    graph_5: u32 = 0x60A5FA
+    graph_6: u32 = 0xC084FC
+    graph_7: u32 = 0xF472B6
+    graph_8: u32 = 0x2DD4BF
+    graph_9: u32 = 0xFACC15
     // Alpha-hairline overlay tint base & opacities (0..255).
     hairline_tint: u32
     border_alpha: u8
@@ -471,11 +474,11 @@ pub fn obsidian_light() -> ColorPalette {
         warn_bg: 0xFEF3C7,
         danger: 0xE11D48,
         danger_bg: 0xFFF1F2,
-        diff_add: 0x15803D,
+        diff_add: 0x16A34A,
         diff_add_bg: 0xDCFCE7,
         diff_del: 0xBE123C,
         diff_del_bg: 0xFFE4E6,
-        user_bubble: 0xF4F4F5,
+        user_bubble: 0xFAFAF9,
         message_surface: 0xFAFAF9,
         code_bg: 0xFAFAF9,
         focus_pane_ring: 0x0284C7,
@@ -485,7 +488,7 @@ pub fn obsidian_light() -> ColorPalette {
         diff_add_gutter: 0xBBF7D0,
         diff_del_gutter: 0xFECDD3,
         success_surface: 0xDCFCE7,
-        full_access: 0xEA580C,
+        full_access: 0xF97316,
         hud_bg: 0xFFFFFF,
         gutter: 0xE7E5E4,
         hairline_tint: 0x1C1917,
@@ -500,8 +503,9 @@ pub fn obsidian_light() -> ColorPalette {
 priv fn palette_from(
     canvas: u32, chrome: u32, sidebar: u32, toolbar: u32, elevated: u32, hover: u32, active: u32,
     border: u32, border_strong: u32, text: u32, muted: u32, placeholder: u32, accent: u32, accent_fg: u32,
-    bubble: u32, code_bg: u32, dark: bool,
+    bubble: u32, code_bg: u32, err_col: u32, warn_col: u32, dark: bool,
 ) -> ColorPalette {
+    // Preserve exact OKLCH hue-tinted borders, hovers, active, and semantic colors (`*_alpha = 0`).
     ColorPalette {
         is_dark: dark,
         canvas,
@@ -525,15 +529,15 @@ priv fn palette_from(
         accent_fg,
         running: accent,
         running_bg: active,
-        ok: if dark { 0x22C55E } else { 0x16A34A },
+        ok: 0x10B981,
         ok_bg: if dark { 0x132E1F } else { 0xDCFCE7 },
-        warn: if dark { 0xF59E0B } else { 0xD97706 },
+        warn: warn_col,
         warn_bg: if dark { 0x33240F } else { 0xFEF3C7 },
-        danger: if dark { 0xF43F5E } else { 0xE11D48 },
+        danger: err_col,
         danger_bg: if dark { 0x361620 } else { 0xFFE4E6 },
-        diff_add: if dark { 0x22C55E } else { 0x15803D },
+        diff_add: if dark { 0x22C55E } else { 0x16A34A },
         diff_add_bg: if dark { 0x122A1E } else { 0xDCFCE7 },
-        diff_del: if dark { 0xF43F5E } else { 0xBE123C },
+        diff_del: err_col,
         diff_del_bg: if dark { 0x2E161E } else { 0xFFE4E6 },
         user_bubble: bubble,
         message_surface: bubble,
@@ -545,79 +549,59 @@ priv fn palette_from(
         diff_add_gutter: if dark { 0x143322 } else { 0xBBF7D0 },
         diff_del_gutter: if dark { 0x3B1823 } else { 0xFECDD3 },
         success_surface: if dark { 0x12291E } else { 0xDCFCE7 },
-        full_access: accent,
+        full_access: 0xF97316,
         hud_bg: toolbar,
         gutter: chrome,
         hairline_tint: if dark { 0xFFFFFF } else { 0x1C1917 },
-        border_alpha: if dark { 23u8 } else { 22u8 },
-        border_subtle_alpha: if dark { 15u8 } else { 14u8 },
-        border_strong_alpha: if dark { 42u8 } else { 44u8 },
-        hover_alpha: 14u8,
-        active_alpha: 22u8,
+        border_alpha: 0u8,
+        border_subtle_alpha: 0u8,
+        border_strong_alpha: 0u8,
+        hover_alpha: 0u8,
+        active_alpha: 0u8,
     }
 }
 
-/// Exact OKLCH->sRGB palettes converted directly from native `app/native/pkg/theme/tokens.go`.
+/// Exact OKLCH->sRGB palettes converted mathematically from native `app/native/pkg/theme/tokens.go`.
 pub fn iris_light() -> ColorPalette {
-    palette_from(0xF8F7F9, 0xF8F7F9, 0xEDEAF4, 0xF8F7F9, 0xF0EFF2, 0xDED8ED, 0xD4CCE8, 0xD6D1DE, 0xCCC5D6, 0x241523, 0x675E68, 0x9A909B, 0x7253B9, 0xFFFAFF, 0xE0D9EE, 0xF2F1F4, false)
+    palette_from(0xF8F7F9, 0xF8F7F9, 0xEDEAF4, 0xF8F7F9, 0xEBE9ED, 0xDED8ED, 0xD4CCE8, 0xD6D1DE, 0xCCC5D6, 0x241523, 0x766C76, 0x928894, 0x7253B9, 0xFFFAFF, 0xE0D9EE, 0xF2F1F4, 0xFB2C36, 0xFE9A00, false)
 }
 pub fn iris_dark() -> ColorPalette {
-    palette_from(0x1D1929, 0x1D1929, 0x272139, 0x1D1929, 0x383443, 0x352C4F, 0x3F345E, 0x4D4366, 0x5D527B, 0xFFFAFF, 0x9B95A6, 0x676174, 0x9D7DF2, 0x241523, 0x4B3D72, 0x2A2736, true)
+    palette_from(0x1D1929, 0x1D1929, 0x272139, 0x1D1929, 0x454250, 0x352C4F, 0x3F345E, 0x4D4366, 0x5D527B, 0xFFFAFF, 0x8E8A95, 0x6A6577, 0x9D7DF2, 0x241523, 0x4B3D72, 0x2A2736, 0xFB414A, 0xFE9A00, true)
 }
 pub fn ocean_light() -> ColorPalette {
-    palette_from(0xF5F7F8, 0xF5F7F8, 0xE4ECF2, 0xF5F7F8, 0xEDEFF1, 0xCDDDEA, 0xBED4E5, 0xCDD4DC, 0xC0C9D4, 0x241523, 0x636A73, 0x8E97A1, 0x2672AF, 0xFFFAFF, 0xD0DFEB, 0xF0F1F3, false)
+    palette_from(0xF5F7F8, 0xF5F7F8, 0xE4ECF2, 0xF5F7F8, 0xE8E9EB, 0xCDDDEA, 0xBED4E5, 0xCDD4DC, 0xC0C9D4, 0x241523, 0x746C75, 0x8D95A0, 0x2672AF, 0xFFFAFF, 0xD0DFEB, 0xF0F1F3, 0xFB2C36, 0xFE9A00, false)
 }
 pub fn ocean_dark() -> ColorPalette {
-    palette_from(0x17212B, 0x17212B, 0x1E2D3B, 0x17212B, 0x333B45, 0x283E50, 0x2F495F, 0x405567, 0x4F677B, 0xFFFAFF, 0x92A0AE, 0x5C6B7A, 0x70B9EE, 0x241523, 0x375871, 0x252E38, true)
+    palette_from(0x17212B, 0x17212B, 0x1E2D3B, 0x17212B, 0x414851, 0x283E50, 0x2F495F, 0x405567, 0x4F677B, 0xFFFAFF, 0x8D8F97, 0x62707E, 0x70B9EE, 0x241523, 0x375871, 0x252E38, 0xFB414A, 0xFE9A00, true)
 }
 pub fn grove_light() -> ColorPalette {
-    palette_from(0xF3F7F4, 0xF3F7F4, 0xE2EDE7, 0xF3F7F4, 0xECEFED, 0xCAE0D5, 0xBAD7C9, 0xCBD5D1, 0xBECBC5, 0x241523, 0x626A66, 0x8D9792, 0x1B7D50, 0xFFFAFF, 0xCCE1D7, 0xEEF1EF, false)
+    palette_from(0xF3F7F4, 0xF3F7F4, 0xE2EDE7, 0xF3F7F4, 0xE7E9E8, 0xCAE0D5, 0xBAD7C9, 0xCBD5D1, 0xBECBC5, 0x241523, 0x746C73, 0x8B948F, 0x1B7D50, 0xFFFAFF, 0xCCE1D7, 0xEEF1EF, 0xFB2C36, 0xFE9A00, false)
 }
 pub fn grove_dark() -> ColorPalette {
-    palette_from(0x1B2821, 0x1B2821, 0x21362B, 0x1B2821, 0x36413C, 0x2A4938, 0x2F5641, 0x415F4F, 0x4F725F, 0xFFFAFF, 0x94A49B, 0x5D6E64, 0x69D69A, 0x241523, 0x37664D, 0x28342E, true)
+    palette_from(0x1B2821, 0x1B2821, 0x21362B, 0x1B2821, 0x444D49, 0x2A4938, 0x2F5641, 0x415F4F, 0x4F725F, 0xFFFAFF, 0x919595, 0x64726A, 0x69D69A, 0x241523, 0x37664D, 0x28342E, 0xFB414A, 0xFE9A00, true)
 }
 pub fn ember_light() -> ColorPalette {
-    palette_from(0xF9F7F5, 0xF9F7F5, 0xF3EAE5, 0xF9F7F5, 0xF1EFEE, 0xEAD8CF, 0xE5CCC0, 0xDDD2CE, 0xD4C6C1, 0x241523, 0x685E63, 0x998E91, 0xAE552A, 0xFFFAFF, 0xEBDAD1, 0xF3F1F0, false)
+    palette_from(0xF9F7F5, 0xF9F7F5, 0xF3EAE5, 0xF9F7F5, 0xECE9E9, 0xEAD8CF, 0xE5CCC0, 0xDDD2CE, 0xD4C6C1, 0x241523, 0x766C74, 0x948B8E, 0xAE552A, 0xFFFAFF, 0xEBDAD1, 0xF3F1F0, 0xFB2C36, 0xFE9A00, false)
 }
 pub fn ember_dark() -> ColorPalette {
-    palette_from(0x291E1A, 0x291E1A, 0x39281F, 0x291E1A, 0x433835, 0x4F3528, 0x5D3F2D, 0x664C3F, 0x7A5D4D, 0xFFFAFF, 0xA39690, 0x6C5E58, 0xF09A64, 0x241523, 0x704B34, 0x362B27, true)
+    palette_from(0x291E1A, 0x291E1A, 0x39281F, 0x291E1A, 0x4F4543, 0x4F3528, 0x5D3F2D, 0x664C3F, 0x7A5D4D, 0xFFFAFF, 0x968E8F, 0x70635D, 0xF09A64, 0x241523, 0x704B34, 0x362B27, 0xFB414A, 0xFE9A00, true)
 }
 pub fn blossom_light() -> ColorPalette {
-    palette_from(0xFDF7FD, 0xFDF7FD, 0xF2E1F4, 0xFDF7FD, 0xFDFAFD, 0xF8E8F4, 0xF2DDF0, 0xEEE1ED, 0xE7C1DC, 0x501854, 0x8F4C73, 0xB38CA7, 0xDB2777, 0xFFFFFF, 0xF7DEF2, 0xF5ECF9, false)
+    palette_from(0xFDF7FD, 0xFDF7FD, 0xF2E1F4, 0xFDF7FD, 0xFFFFFF, 0xF8F8F7, 0xF8F8F7, 0xEEE1ED, 0xE7C1DC, 0x501854, 0xAC1668, 0x8B5F90, 0xDB2777, 0xFFFFFF, 0xF7DEF2, 0xF5ECF9, 0xF7086C, 0xF59E0B, false)
 }
 pub fn blossom_dark() -> ColorPalette {
-    palette_from(0x0E080B, 0x120B0F, 0x110A0E, 0x120B0F, 0x21171C, 0x1F151A, 0x281B22, 0x2F2229, 0x3F2C36, 0xF8F3F6, 0xA4929C, 0x6C5F66, 0xF63D6B, 0xFCFCFC, 0x170F13, 0x090507, true)
+    palette_from(0x0E080B, 0x120B0F, 0x110A0E, 0x120B0F, 0x2B2026, 0x1F151A, 0x281B22, 0x2F2229, 0x3F2C36, 0xF8F3F6, 0xA4929C, 0x6C5F66, 0xF63D6B, 0xFCFCFC, 0x170F13, 0x090507, 0xEE343B, 0xE89D00, true)
 }
 
 pub fn forge_default_light() -> ColorPalette { obsidian_light() }
 pub fn forge_default_dark() -> ColorPalette { obsidian_dark() }
 
 pub fn glass_light() -> ColorPalette {
-    let base = obsidian_light()
-    ColorPalette {
-        canvas: 0xF4F6FB,
-        chrome: 0xE8ECF4,
-        rail: 0xE8ECF4,
-        sidebar: 0xEEF1F7,
-        accent: 0x3B82F6,
-        accent_bg: 0xE0ECFF,
-        running: 0x3B82F6,
-        ..base
-    }
+    obsidian_light()
 }
 
 pub fn glass_dark() -> ColorPalette {
-    let base = obsidian_dark()
-    ColorPalette {
-        canvas: 0x0E1218,
-        chrome: 0x0A0D12,
-        rail: 0x0C1016,
-        sidebar: 0x10151D,
-        accent: 0x7DD3FC,
-        accent_bg: 0x163044,
-        running: 0x7DD3FC,
-        ..base
-    }
+    obsidian_dark()
 }
 
 pub fn PaletteId.from_str(s: str) -> PaletteId {

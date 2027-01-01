@@ -40,9 +40,9 @@ test "All 8 palettes expose alpha hairlines, semantic tokens, and graph lane col
         let pid = forge_ade_blood.core.theme.PaletteId.from_str(name)
         let td = forge_ade_blood.core.theme.ThemeManager { dark: true, palette: pid }
         let pd = td.colors()
-        assert pd.border_alpha > 0u8
-        assert pd.border_subtle_alpha > 0u8
-        assert pd.border_strong_alpha > 0u8
+        assert pd.border != 0u32
+        assert pd.border_subtle != 0u32
+        assert pd.border_strong != 0u32
         assert pd.studio_mat_alt != 0u32
         assert pd.diff_add_gutter != 0u32
         assert pd.diff_del_gutter != 0u32
@@ -50,7 +50,7 @@ test "All 8 palettes expose alpha hairlines, semantic tokens, and graph lane col
         assert pd.graph_1 != pd.graph_2
         let tl = forge_ade_blood.core.theme.ThemeManager { dark: false, palette: pid }
         let pl = tl.colors()
-        assert pl.border_alpha > 0u8
+        assert pl.border != 0u32
         assert pl.diff_add_gutter != 0u32
         assert pl.diff_del_gutter != 0u32
     }

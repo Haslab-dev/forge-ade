@@ -610,7 +610,8 @@ pub fn draw_settings_surface(
             // Right Content Inset Pane (exact Go 12px-radius card on Chrome frame)
             v.col("prefs-pane-wrap", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 4.0, top: 0.0, right: 8.0, bottom: 8.0, specified: true } }) { mut v =>
                 v.col("prefs-inset", ui.Box { w: .Fill, h: .Fill, style: st_inset }) { mut v =>
-                    v.scroll("prefs-content-scroll", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 28.0, top: 22.0, right: 28.0, bottom: 36.0, specified: true } }) { mut v =>
+                    let st_ps = v.style(ui.Style { clip_children: true, overscroll: .Stretch })
+                    v.scroll("prefs-content-scroll", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 28.0, top: 22.0, right: 28.0, bottom: 36.0, specified: true }, style: st_ps }) { mut v =>
                         v.col("prefs-lane", ui.Box { w: .Fill, max_w: lane_w, h: .Hug, gap: 16.0 }) { mut v =>
                             match s.settings_section {
                                 .General => {

@@ -65,12 +65,13 @@ priv fn draw_quota_donut_ring(
             "r-quota-pr",
             used_pct,
             28.0,
-            2.8,
+            3.0,
             forge_ade_blood.core.theme.rgb(ring_hex),
             kt,
             true,
         )
     }
+    forge_ade_blood.ui.kit.attach_tooltip(mut v, "Quota & Usage (${used_pct}% used)", "", { l, sc, x, y, w, h => Msg.ShowTooltip { label: l.clone(), shortcut: sc.clone(), x, y, w, h } }, { => Msg.HideTooltip })
 }
 
 pub fn draw_nav_rail(

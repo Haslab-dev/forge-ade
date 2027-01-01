@@ -7930,14 +7930,16 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
 
     let r: ui.app.Runner<ui.app.Main, Msg> = if shot_mode { ui.app.Runner.open_headless() } else { ui.app.Runner.open() }
     defer r.close()
-    // Register static v1.802 TTF font families (variable `Geist-Variable.ttf` / `SFNS.ttf` render at Ultralight wght=100 on Blood Metal).
-    // Slots 16..23 (macOS Metal rejects face < FACE_USER). Default: Geist (static 400/500/600/700).
+    // Register official Vercel Geist & Geist Mono v1.802 (ttfautohint) static TTFs (never variable TTFs — Blood Metal renders variable axes at wght=100!).
+    // Slots 16..26 (macOS Metal rejects face < FACE_USER). Includes real SemiBold (`macStyle=0`), Mono-Bold (v1.802), and Italic faces!
     let (ui_reg, ui_med, ui_semi, ui_bold) = resolve_ui_font_paths(app_state.eng.workspace_root, app_state.bundle_resource_dir, app_state.eng.theme.font_family)
+    let ui_italic = resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/Geist-Italic.ttf")
+    let ui_bold_italic = resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/Geist-BoldItalic.ttf")
     let geist_mono_reg = resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/GeistMono-Regular.ttf")
     let geist_mono_med = resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/GeistMono-Medium.ttf")
     let geist_mono_semi = resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/GeistMono-SemiBold.ttf")
-    // Keep all Geist Mono weights on v1.802 (`GeistMono-Bold.ttf` in assets is an older v1.700 ttfautohint build).
-    let geist_mono_bold = geist_mono_semi.clone()
+    let geist_mono_bold = resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/GeistMono-Bold.ttf")
+    let geist_mono_italic = resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/GeistMono-Italic.ttf")
     let font_debug = match std.sys.Env.var("FORGE_FONT_DEBUG") { .Some(v) => v.trim() == "1", .None => false }
     // Pre-register on Runner so font descriptors are queued if Runner retains a FontSet.
     r.font(forge_ade_blood.core.theme.FACE_GEIST, ui_reg, 0u8)
@@ -7948,6 +7950,9 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
     r.font(forge_ade_blood.core.theme.FACE_GEIST_MONO_MEDIUM, geist_mono_med, 1u8)
     r.font(forge_ade_blood.core.theme.FACE_GEIST_MONO_SEMIBOLD, geist_mono_semi, 2u8)
     r.font(forge_ade_blood.core.theme.FACE_GEIST_MONO_BOLD, geist_mono_bold, 3u8)
+    r.font(forge_ade_blood.core.theme.FACE_GEIST_ITALIC, ui_italic, 0u8)
+    r.font(forge_ade_blood.core.theme.FACE_GEIST_BOLD_ITALIC, ui_bold_italic, 3u8)
+    r.font(forge_ade_blood.core.theme.FACE_GEIST_MONO_ITALIC, geist_mono_italic, 0u8)
     // Leave `applied_font_family` empty until the live window handle accepts `win.font(...)`!
     app_state.applied_font_family = ""
     let live_ptys = forge_ade_blood.core.terminal.LivePtyPool.new()
@@ -7958,10 +7963,13 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
         if r.window_handle(ui.app.MAIN) != 0 && (!app_state.fonts_tnum_applied || app_state.applied_font_family != app_state.eng.theme.font_family) {
             let nff = app_state.eng.theme.font_family
             let (nr, nm, ns, nb) = resolve_ui_font_paths(app_state.eng.workspace_root, app_state.bundle_resource_dir, nff)
+            let ni = resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/Geist-Italic.ttf")
+            let nbi = resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/Geist-BoldItalic.ttf")
             let mr = resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/GeistMono-Regular.ttf")
             let mm = resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/GeistMono-Medium.ttf")
             let ms = resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/GeistMono-SemiBold.ttf")
-            let mb = ms.clone()
+            let mb = resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/GeistMono-Bold.ttf")
+            let mi = resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/GeistMono-Italic.ttf")
             let ok_r: bool = false
             let ok_m: bool = false
             let ok_s: bool = false
@@ -7977,12 +7985,19 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
                     ok_m = win.font(forge_ade_blood.core.theme.FACE_GEIST_MEDIUM, nm, 1u8)
                     ok_s = win.font(forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD, ns, 2u8)
                     ok_b = win.font(forge_ade_blood.core.theme.FACE_GEIST_BOLD, nb, 3u8)
+                    let _ = win.font(forge_ade_blood.core.theme.FACE_GEIST_ITALIC, ni, 0u8)
+                    let _ = win.font(forge_ade_blood.core.theme.FACE_GEIST_BOLD_ITALIC, nbi, 3u8)
+                    let _ = win.font_features(forge_ade_blood.core.theme.FACE_GEIST, "tnum")
+                    let _ = win.font_features(forge_ade_blood.core.theme.FACE_GEIST_MEDIUM, "tnum")
+                    let _ = win.font_features(forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD, "tnum")
+                    let _ = win.font_features(forge_ade_blood.core.theme.FACE_GEIST_BOLD, "tnum")
                 }
                 if need_mono {
                     ok_mr = win.font(forge_ade_blood.core.theme.FACE_GEIST_MONO, mr, 0u8)
                     ok_mm = win.font(forge_ade_blood.core.theme.FACE_GEIST_MONO_MEDIUM, mm, 1u8)
                     ok_ms = win.font(forge_ade_blood.core.theme.FACE_GEIST_MONO_SEMIBOLD, ms, 2u8)
                     ok_mb = win.font(forge_ade_blood.core.theme.FACE_GEIST_MONO_BOLD, mb, 3u8)
+                    let _ = win.font(forge_ade_blood.core.theme.FACE_GEIST_MONO_ITALIC, mi, 0u8)
                     let _ = win.font_features(forge_ade_blood.core.theme.FACE_GEIST_MONO, "tnum")
                     let _ = win.font_features(forge_ade_blood.core.theme.FACE_GEIST_MONO_MEDIUM, "tnum")
                     let _ = win.font_features(forge_ade_blood.core.theme.FACE_GEIST_MONO_SEMIBOLD, "tnum")

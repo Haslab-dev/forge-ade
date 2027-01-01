@@ -70,11 +70,16 @@ pub struct KitTheme {
     pub danger_bg: ui.Color
     pub diff_add: ui.Color
     pub diff_del: ui.Color
-    pub graph_0: ui.Color = ui.Color.from_rgb(0x38BDF8, 1.0)
-    pub graph_1: ui.Color = ui.Color.from_rgb(0xA78BFA, 1.0)
-    pub graph_2: ui.Color = ui.Color.from_rgb(0x22C55E, 1.0)
-    pub graph_3: ui.Color = ui.Color.from_rgb(0xF59E0B, 1.0)
-    pub graph_4: ui.Color = ui.Color.from_rgb(0xF43F5E, 1.0)
+    pub graph_0: ui.Color = ui.Color.from_rgb(0xA78BFA, 1.0)
+    pub graph_1: ui.Color = ui.Color.from_rgb(0x22D3EE, 1.0)
+    pub graph_2: ui.Color = ui.Color.from_rgb(0x34D399, 1.0)
+    pub graph_3: ui.Color = ui.Color.from_rgb(0xFBBF24, 1.0)
+    pub graph_4: ui.Color = ui.Color.from_rgb(0xFB7185, 1.0)
+    pub graph_5: ui.Color = ui.Color.from_rgb(0x60A5FA, 1.0)
+    pub graph_6: ui.Color = ui.Color.from_rgb(0xC084FC, 1.0)
+    pub graph_7: ui.Color = ui.Color.from_rgb(0xF472B6, 1.0)
+    pub graph_8: ui.Color = ui.Color.from_rgb(0x2DD4BF, 1.0)
+    pub graph_9: ui.Color = ui.Color.from_rgb(0xFACC15, 1.0)
     pub shadow_sm_alpha: f32 = 0.14
     pub shadow_md_alpha: f32 = 0.24
     pub shadow_lg_alpha: f32 = 0.36
@@ -90,6 +95,17 @@ pub struct KitTheme {
     pub hex_inverse: u32
 }
 
+priv fn glass_alpha(at_min: f32, at_def: f32, at_max: f32, opacity: f32) -> f32 {
+    let g_def: f32 = 0.42
+    if opacity <= g_def {
+        let t = opacity / g_def
+        at_min + (at_def - at_min) * t
+    } else {
+        let t = (opacity - g_def) / (0.95 - g_def)
+        at_def + (at_max - at_def) * t
+    }
+}
+
 /// Construct a `KitTheme` from `ThemeManager` and its resolved `ColorPalette`.
 pub fn theme_from_manager(
     tm: forge_ade_blood.core.theme.ThemeManager,
@@ -102,19 +118,16 @@ pub fn theme_from_manager(
     }
     let use_geist = tm.font_family != "System"
     let glass = tm.glass_enabled || tm.palette == .Glass
-    let g_alpha = if glass {
-        let clamped = if tm.glass_opacity < 0.0 { 0.0 } else if tm.glass_opacity > 0.95 { 0.95 } else { tm.glass_opacity }
-        // Blend surface alpha across Go ForgeADE's 0.00..0.95 glass chrome range (floor 0.18 for readability).
-        if clamped < 0.18 { 0.18 } else { clamped }
-    } else {
-        1.0
-    }
-    let c_canvas = ui.Color.from_rgb(pal.canvas, g_alpha)
-    let c_chrome = ui.Color.from_rgb(pal.chrome, if glass { g_alpha * 0.94 } else { 1.0 })
-    let c_sidebar = ui.Color.from_rgb(pal.sidebar, if glass { g_alpha * 0.90 } else { 1.0 })
-    let c_rail = ui.Color.from_rgb(pal.rail, if glass { g_alpha * 0.88 } else { 1.0 })
-    let c_toolbar = ui.Color.from_rgb(pal.toolbar, if glass { g_alpha * 0.92 } else { 1.0 })
-    let c_elev = ui.Color.from_rgb(pal.elevated, if glass { if g_alpha + 0.12 > 0.98 { 0.98 } else { g_alpha + 0.12 } } else { 1.0 })
+    // Exact Go `GlassChrome` per-role alpha curves (`theme/tokens.go:846-918`).
+    let g_op = if tm.glass_opacity < 0.0 { 0.0 } else if tm.glass_opacity > 0.95 { 0.95 } else { tm.glass_opacity }
+    let c_canvas = ui.Color.from_rgb(pal.canvas, if glass { if tm.dark { glass_alpha(0.00, 0.10, 0.85, g_op) } else { glass_alpha(0.00, 0.18, 0.88, g_op) } } else { 1.0 })
+    let c_chrome = ui.Color.from_rgb(pal.chrome, if glass { if tm.dark { glass_alpha(0.38, 0.56, 0.92, g_op) } else { glass_alpha(0.46, 0.64, 0.93, g_op) } } else { 1.0 })
+    let c_sidebar = ui.Color.from_rgb(pal.sidebar, if glass { if tm.dark { glass_alpha(0.45, 0.68, 0.94, g_op) } else { glass_alpha(0.52, 0.74, 0.95, g_op) } } else { 1.0 })
+    let c_rail = ui.Color.from_rgb(pal.rail, if glass { if tm.dark { glass_alpha(0.42, 0.64, 0.94, g_op) } else { glass_alpha(0.48, 0.70, 0.95, g_op) } } else { 1.0 })
+    let c_toolbar = ui.Color.from_rgb(pal.toolbar, if glass { if tm.dark { glass_alpha(0.38, 0.56, 0.92, g_op) } else { glass_alpha(0.46, 0.64, 0.93, g_op) } } else { 1.0 })
+    let c_elev = ui.Color.from_rgb(pal.elevated, if glass { if tm.dark { glass_alpha(0.56, 0.76, 0.96, g_op) } else { glass_alpha(0.64, 0.82, 0.97, g_op) } } else { 1.0 })
+    let c_pane = ui.Color.from_rgb(pal.pane, if glass { if tm.dark { glass_alpha(0.34, 0.54, 0.92, g_op) } else { glass_alpha(0.42, 0.62, 0.94, g_op) } } else { 1.0 })
+    let c_pane_sub = ui.Color.from_rgb(pal.pane_subtle, if glass { if tm.dark { glass_alpha(0.40, 0.60, 0.94, g_op) } else { glass_alpha(0.48, 0.68, 0.95, g_op) } } else { 1.0 })
     let c_ok = ui.Color.from_rgb(pal.ok, 1.0)
     let c_warn = ui.Color.from_rgb(pal.warn, 1.0)
     let c_danger = ui.Color.from_rgb(pal.danger, 1.0)
@@ -131,8 +144,8 @@ pub fn theme_from_manager(
         canvas: c_canvas,
         chrome: c_chrome,
         rail: c_rail,
-        pane: ui.Color.from_rgb(pal.pane, g_alpha),
-        pane_subtle: ui.Color.from_rgb(pal.pane_subtle, g_alpha),
+        pane: c_pane,
+        pane_subtle: c_pane_sub,
         elevated: c_elev,
         sidebar: c_sidebar,
         toolbar: c_toolbar,
@@ -173,6 +186,11 @@ pub fn theme_from_manager(
         graph_2: ui.Color.from_rgb(pal.graph_2, 1.0),
         graph_3: ui.Color.from_rgb(pal.graph_3, 1.0),
         graph_4: ui.Color.from_rgb(pal.graph_4, 1.0),
+        graph_5: ui.Color.from_rgb(pal.graph_5, 1.0),
+        graph_6: ui.Color.from_rgb(pal.graph_6, 1.0),
+        graph_7: ui.Color.from_rgb(pal.graph_7, 1.0),
+        graph_8: ui.Color.from_rgb(pal.graph_8, 1.0),
+        graph_9: ui.Color.from_rgb(pal.graph_9, 1.0),
 
         hex_text: pal.text,
         hex_muted: pal.text_muted,
@@ -296,6 +314,19 @@ pub fn KitTheme.font_chat_weight(t: KitTheme, base_pt: f32, weight: FontWeight) 
     ui.Font {
         size_pt: sz,
         face: sans_face(t.use_geist, weight),
+        explicit_face: t.use_geist,
+        line_height: sz * forge_ade_blood.core.theme.LINE_HEIGHT_CHAT,
+        trim_line_height: true,
+    }
+}
+
+/// Scaled chat italic prose font sharing identical 1.55× line height.
+@inline
+pub fn KitTheme.font_chat_italic(t: KitTheme, base_pt: f32) -> ui.Font {
+    let sz = t.pt(base_pt)
+    ui.Font {
+        size_pt: sz,
+        face: if t.use_geist { forge_ade_blood.core.theme.FACE_GEIST_ITALIC } else { ui.FACE_REGULAR },
         explicit_face: t.use_geist,
         line_height: sz * forge_ade_blood.core.theme.LINE_HEIGHT_CHAT,
         trim_line_height: true,

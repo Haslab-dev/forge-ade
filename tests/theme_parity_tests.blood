@@ -1,0 +1,45 @@
+namespace forge_ade_blood.tests.theme_parity
+
+test "all 8 palettes match Go OKLCH borders hovers semantics and graph colors" {
+    let iris_d = forge_ade_blood.core.theme.iris_dark()
+    assert(iris_d.border_alpha == 0u8 && iris_d.hover_alpha == 0u8 && iris_d.active_alpha == 0u8)
+    assert(iris_d.elevated == 0x454250 && iris_d.text_muted == 0x8E8A95 && iris_d.placeholder == 0x6A6577)
+    assert(iris_d.danger == 0xFB414A && iris_d.warn == 0xFE9A00 && iris_d.full_access == 0xF97316)
+
+    let iris_l = forge_ade_blood.core.theme.iris_light()
+    assert(iris_l.elevated == 0xEBE9ED && iris_l.text_muted == 0x766C76 && iris_l.placeholder == 0x928894)
+    assert(iris_l.danger == 0xFB2C36)
+
+    let bls_d = forge_ade_blood.core.theme.blossom_dark()
+    assert(bls_d.elevated == 0x2B2026 && bls_d.danger == 0xEE343B && bls_d.warn == 0xE89D00)
+
+    let bls_l = forge_ade_blood.core.theme.blossom_light()
+    assert(bls_l.elevated == 0xFFFFFF && bls_l.text_muted == 0xAC1668 && bls_l.placeholder == 0x8B5F90)
+    assert(bls_l.hover == 0xF8F8F7 && bls_l.danger == 0xF7086C && bls_l.warn == 0xF59E0B)
+
+    let gls_d = forge_ade_blood.core.theme.glass_dark()
+    assert(gls_d.canvas == 0x10131A && gls_d.accent == 0xE6ECF5 && gls_d.running == 0x38BDF8)
+
+    let obs_l = forge_ade_blood.core.theme.obsidian_light()
+    assert(obs_l.diff_add == 0x16A34A && obs_l.user_bubble == 0xFAFAF9 && obs_l.full_access == 0xF97316)
+
+    assert(obs_l.graph_0 == 0xA78BFA && obs_l.graph_1 == 0x22D3EE && obs_l.graph_4 == 0xFB7185 && obs_l.graph_9 == 0xFACC15)
+}
+
+test "syntax token_hex shares exact source of truth with editor_theme" {
+    let ed_l = forge_ade_blood.core.editor_theme.syntax_light()
+    assert(ed_l.keyword == 0x7C3AED && ed_l.string_lit == 0x047857 && ed_l.func_name == 0x2563EB && ed_l.type_name == 0xB45309)
+    assert(forge_ade_blood.core.syntax.token_hex(.Keyword, false) == ed_l.keyword)
+    assert(forge_ade_blood.core.syntax.token_hex(.StringLit, false) == ed_l.string_lit)
+    assert(forge_ade_blood.core.syntax.token_hex(.Keyword, true) == 0xC678DD)
+}
+
+test "font chat italic face uses Geist Italic v1.802 slot 24" {
+    assert(forge_ade_blood.core.theme.FACE_GEIST_ITALIC == 24u8)
+    assert(forge_ade_blood.core.theme.FACE_GEIST_BOLD_ITALIC == 25u8)
+    assert(forge_ade_blood.core.theme.FACE_GEIST_MONO_ITALIC == 26u8)
+    let pal = forge_ade_blood.core.theme.obsidian_dark()
+    let kt = forge_ade_blood.ui.kit.theme_from_palette(pal, true)
+    let fi = kt.font_chat_italic(15.0)
+    assert(fi.face == 24u8 && fi.explicit_face)
+}

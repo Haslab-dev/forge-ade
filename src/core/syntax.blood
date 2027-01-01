@@ -477,32 +477,19 @@ pub fn highlight_lines_stateful(lines: [str], lang: str) -> Vec<Vec<Span>> {
     out
 }
 
-/// Resolve syntax color hex for a token kind in dark or light appearance (matching `editor_theme.go`).
+/// Resolve syntax color hex for a token kind in dark or light appearance (single source: `editor_theme.blood`).
 pub fn token_hex(kind: TokKind, dark: bool) -> u32 {
-    if dark {
-        match kind {
-            .Keyword => 0xC084FC,    // violet/purple keyword
-            .TypeName => 0x38BDF8,   // sky/cyan type
-            .FuncName => 0x93C5FD,   // blue function
-            .StringLit => 0x4ADE80,  // emerald string
-            .Comment => 0x9496A8,    // crisp readable muted comment (legible on diff tints too)
-            .NumberLit => 0xFBBF24,  // amber number
-            .PropKey => 0xF472B6,    // pink/rose json/yaml key
-            .Operator => 0xCBD5E1,
-            .Plain => 0xF1EEF8,
-        }
-    } else {
-        match kind {
-            .Keyword => 0x7C3AED,
-            .TypeName => 0x0284C7,
-            .FuncName => 0x2563EB,
-            .StringLit => 0x15803D,
-            .Comment => 0x6B7280,
-            .NumberLit => 0xB45309,
-            .PropKey => 0xBE185D,
-            .Operator => 0x475569,
-            .Plain => 0x1F1824,
-        }
+    let p = forge_ade_blood.core.editor_theme.for_appearance(dark)
+    match kind {
+        .Keyword => p.keyword,
+        .TypeName => p.type_name,
+        .FuncName => p.func_name,
+        .StringLit => p.string_lit,
+        .Comment => p.comment,
+        .NumberLit => p.number_lit,
+        .PropKey => p.property,
+        .Operator => p.operator,
+        .Plain => p.fg,
     }
 }
 

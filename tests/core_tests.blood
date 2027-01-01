@@ -18,7 +18,7 @@ test "theme tokens and helpers match ForgeADE v2" {
     assert forge_ade_blood.core.theme.DRAWER_WIDTH_V2 == 344.0
     assert forge_ade_blood.core.theme.SIDEBAR_WIDTH_V2 == 248.0
     assert forge_ade_blood.core.theme.RAIL_WIDTH_V2 == 56.0
-    assert forge_ade_blood.core.theme.glass_dark().accent == 0x7DD3FC
+    assert forge_ade_blood.core.theme.glass_dark().accent == 0xE6ECF5
     assert forge_ade_blood.core.theme.forge_default_light().accent == 0x1C1917
     assert forge_ade_blood.core.theme.format_line_col(11, 3) == "Ln 12, Col 4"
     assert forge_ade_blood.core.theme.shorten_path("/repo/src/main.blood", "/repo") == "src/main.blood"

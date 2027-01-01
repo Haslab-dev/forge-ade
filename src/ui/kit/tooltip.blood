@@ -50,7 +50,11 @@ pub fn draw_tooltip_overlay<Msg>(
     if ts.show_at_ns > 0 && now_ns > 0 && now_ns < ts.show_at_ns { return }
     let vw = v.width()
     let vh = v.height()
-    let est_w = (ts.label.len() + ts.shortcut.len() + 4).to_f32() * 6.8 + 16.0
+    let f_lbl = t.font_xs(.Medium)
+    let f_kbd = t.font_mono(10.0, .Medium)
+    let lbl_w = v.measure_text(ts.label, f_lbl)
+    let kbd_w: f32 = if ts.shortcut.is_empty() { 0.0 } else { v.measure_text(ts.shortcut, f_kbd) + 14.0 }
+    let est_w = (if lbl_w > 12.0 { lbl_w } else { ts.label.len().to_f32() * 6.8 }) + kbd_w + 18.0
     let est_h: f32 = 26.0
     let raw_x = ts.anchor_x + (ts.anchor_w - est_w) * 0.5
     let px = if raw_x < 8.0 {

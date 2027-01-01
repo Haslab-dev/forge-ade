@@ -953,7 +953,7 @@ priv fn draw_rich_inline_text(
     let code_pt = forge_ade_blood.core.theme.EDITOR_CODE_FONT_SIZE
     let st_plain = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: kt.font_chat(body_pt) })
     let st_bold = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: kt.font_chat_weight(body_pt, .SemiBold) })
-    let st_italic = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text_muted)), font: kt.font_chat(body_pt) })
+    let st_italic = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: kt.font_chat_italic(body_pt) })
     let st_strike = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.placeholder)), font: kt.font_chat(body_pt) })
     let st_code = v.style(ui.Style {
         color: .Some(forge_ade_blood.core.theme.rgb(pal.text)),
