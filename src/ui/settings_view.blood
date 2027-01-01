@@ -1044,6 +1044,13 @@ pub fn draw_settings_surface(
                                             if stamp.is_empty() && sess.updated_at_ns > 0 {
                                                 stamp = s.eng.today_stamp.clone()
                                             }
+                                            let cached_tok: u64 = 0
+                                            for acps in s.eng.rakit.acp.sessions {
+                                                if acps.id == sess.id {
+                                                    cached_tok = acps.usage.cached_tokens
+                                                    break
+                                                }
+                                            }
                                             seen_usage_ids.push(sess.id.clone())
                                             usage_samples.push(forge_ade_blood.core.usage.UsageSample {
                                                 label: sess.name.clone(),
@@ -1052,7 +1059,7 @@ pub fn draw_settings_surface(
                                                 updated_at: stamp,
                                                 prompt_tokens: sess.prompt_tokens,
                                                 completion_tokens: sess.completion_tokens,
-                                                cached_tokens: 0,
+                                                cached_tokens: cached_tok,
                                                 cost_usd: sess.estimated_cost_usd,
                                             })
                                         }
@@ -1531,16 +1538,34 @@ pub fn draw_settings_surface(
                                             forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "ex-cmd-open", "Open Custom Commands", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Sm }, kt, Msg.OpenModal { modal: .CustomCommands })
                                         }
                                     } else if s.extensions_subtab == "plugins" {
+                                        let plugin_skills: Vec<forge_ade_blood.rakit.skills.Skill> = []
+                                        for sk in skills {
+                                            if sk.scope == "plugin" { plugin_skills.push(sk.clone()) }
+                                        }
                                         v.col("ex-plg-card", ui.Box { w: .Fill, gap: 8.0, style: st_card }) { mut v =>
-                                            v.text("ex-plg-t", "Installed Plugins", st_hdr)
-                                            v.text("ex-plg-d", "Native ForgeADE Blood extensions & workspace toolpacks.", st_muted)
-                                            v.row("ex-plg-r1", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_subcard }) { mut v =>
-                                                v.text("ex-plg-1", "forge-acp-bridge · JSON-RPC 2.0 ACP runtime", st_text)
-                                                forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "ex-plg-1s", "Active", .Ok, .None, kt)
+                                            v.row("ex-plg-h", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                                v.text("ex-plg-t", "Installed Plugins (${plugin_skills.len()})", st_hdr)
+                                                forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "ex-plg-rf", "Refresh CLIs", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Xs, icon: .Some(.Refresh) }, kt, Msg.ProbeAcpClis)
                                             }
-                                            v.row("ex-plg-r2", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_subcard }) { mut v =>
-                                                v.text("ex-plg-2", "forge-pty-ssh · Native PTY & SSH tunnel engine", st_text)
-                                                forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "ex-plg-2s", "Active", .Ok, .None, kt)
+                                            v.text("ex-plg-d", "Discovered plugin-scoped skills and active ACP CLI integrations.", st_muted)
+                                            if plugin_skills.is_empty() {
+                                                v.text("ex-plg-empty", "No external plugins installed in ~/.forge-ade/plugins or plugin-scoped skill folders.", st_muted)
+                                            } else {
+                                                for pi in 0..plugin_skills.len() {
+                                                    let psk = plugin_skills[pi]
+                                                    v.row("ex-plg-r-${pi}", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_subcard }) { mut v =>
+                                                        v.text("ex-plg-n-${pi}", "${psk.name} · ${psk.description}", st_text)
+                                                        forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "ex-plg-s-${pi}", if psk.version.is_empty() { "loaded" } else { psk.version.clone() }, .Ok, .None, kt)
+                                                    }
+                                                }
+                                            }
+                                            for ai in 0..s.eng.rakit.acp.profiles.len() {
+                                                let prof = s.eng.rakit.acp.profiles[ai]
+                                                if !prof.installed { continue }
+                                                v.row("ex-acp-r-${ai}", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_subcard }) { mut v =>
+                                                    v.text("ex-acp-n-${ai}", "${prof.name} (${prof.executable})", st_text)
+                                                    forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "ex-acp-s-${ai}", "Installed", .Accent, .None, kt)
+                                                }
                                             }
                                         }
                                     } else if s.extensions_subtab == "hooks" {

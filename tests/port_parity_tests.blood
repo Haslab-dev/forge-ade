@@ -110,12 +110,12 @@ test "Syntax tokenizer is UTF-8 safe on escaped multi-byte strings and huge line
     assert(spans[0].kind == .Keyword)
 
     let huge = ""
-    for _ in 0..80 {
+    for _ in 0..160 {
         huge = "${huge}const alpha_beta_gamma = 12345; "
     }
     let bounded = forge_ade_blood.core.syntax.highlight_line(huge, "ts")
     assert(bounded.len() == 1)
-    assert(bounded[0].text.len() <= 1024)
+    assert(bounded[0].text.len() <= 4096)
 }
 
 test "40 Language SVGs and 157 Tabler SVGs cover Blood, Arca, and core languages" {

@@ -834,7 +834,8 @@ pub fn draw_agent_surface(
             let max_panes: u64 = match s.split_grid.layout {
                 .Single => 1,
                 .DualHorizontal => 2,
-                .DualVertical => 3,
+                .DualVertical => 2,
+                .ThreePane => 3,
                 .QuadGrid => 4,
             }
             let pane_ids: Vec<str> = []

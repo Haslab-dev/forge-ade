@@ -347,6 +347,7 @@ pub fn draw_nav_rail(
                 v.rect("r-ssh-dot", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: st_ssh_dot })
             }
         }
+        forge_ade_blood.ui.kit.attach_cursor(mut v, 1, { k => Msg.SetCursor { kind: k } })
         forge_ade_blood.ui.kit.attach_tooltip(mut v, "SSH Hosts & Tunnels", "", { l, sc, x, y, w, h => Msg.ShowTooltip { label: l.clone(), shortcut: sc.clone(), x, y, w, h } }, { => Msg.HideTooltip })
 
         rail_tabler_btn(s, mut v, "r-music", "Music", s.active_modal == .Music, false, pal.accent, pal, Msg.OpenModal { modal: .Music })

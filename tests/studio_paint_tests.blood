@@ -1,0 +1,32 @@
+namespace forge_ade_blood.tests.studio_paint
+
+test "RasterCanvas flood fill is bounded, eyedropper reads pixels, eraser zeroes alpha, and airbrush blends smoothly" {
+    let cv = forge_ade_blood.core.paint_layers.RasterCanvas.new(16, 16, 0x102030, 255u8)
+    let (s0, a0) = cv.sample_pixel(4, 4)
+    assert s0 == 0x102030 && a0 == 255u8
+
+    // Draw a 1px vertical barrier at x=8 dividing canvas into two halves
+    for y in 0..16 {
+        let idx = (y * 16 + 8) * 4
+        cv.pixels[idx] = 0xFFu8
+        cv.pixels[idx + 1] = 0x00u8
+        cv.pixels[idx + 2] = 0x00u8
+        cv.pixels[idx + 3] = 255u8
+    }
+
+    let count = cv.flood_fill(2, 2, 0x22AA44, 255u8)
+    assert count == 8 * 16
+    let (left_c, _) = cv.sample_pixel(3, 3)
+    let (right_c, _) = cv.sample_pixel(12, 12)
+    assert left_c == 0x22AA44
+    assert right_c == 0x102030
+
+    cv.erase_disc(3, 3, 1)
+    let (_, erased_a) = cv.sample_pixel(3, 3)
+    assert erased_a == 0u8
+
+    cv.airbrush_dab(12, 12, 2, 0xFFFFFF, 0.5)
+    let (ab_c, ab_a) = cv.sample_pixel(12, 12)
+    assert ab_a == 255u8
+    assert ab_c != 0x102030
+}

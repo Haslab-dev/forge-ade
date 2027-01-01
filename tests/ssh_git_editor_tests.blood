@@ -1,0 +1,41 @@
+namespace forge_ade_blood.tests.ssh_git_editor
+
+test "git untracked_diff, file_at_commit, tags, reflog, and unlimited blame work on real TempDir repo" {
+    provide { std.sys.Host } {
+        let td = std.r#test.TempDir.with_prefix("forge-git-w6")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let repo = td.path()
+        let init = std.sys.command("sh")
+        init.args.push("-c")
+        init.args.push("git init -q && git config user.email test@example.com && git config user.name Tester && printf 'v1\\n' > a.txt && git add a.txt && git commit -qm init && printf 'v2\\n' > a.txt && git add a.txt && git commit -qm second")
+        init.cwd = repo.clone()
+        let _ = std.sys.Process.run_status(init)?
+
+        std.sys.write_text(std.path.join(repo, "untracked.txt"), "hello world\n")?
+
+        let ge = forge_ade_blood.core.git.GitEngine.new()
+        let udiff = ge.untracked_diff(repo, "untracked.txt")
+        assert udiff.contains("+hello world")
+
+        let old_a = ge.file_at_commit(repo, "HEAD~1", "a.txt")
+        assert old_a.trim() == "v1"
+
+        let blame = ge.blame_file(repo, "a.txt")
+        assert blame.contains("v2")
+
+        let tc = ge.tag_create(repo, "v0.1.0", "first")
+        assert tc.contains("Created tag")
+        assert ge.tags(repo).len() == 1
+        let td_res = ge.tag_delete(repo, "v0.1.0")
+        assert td_res.contains("Deleted tag")
+
+        let rl = ge.reflog(repo, 10)
+        assert !rl.is_empty()
+    }
+}
+
+test "zoom helpers clamp cleanly between 80% and 140%" {
+    assert forge_ade_blood.ui.zoom.zoom_pct_from_font_size(14.0) == 100
+    assert forge_ade_blood.ui.zoom.step_zoom(14.0, -50) == forge_ade_blood.ui.zoom.font_size_from_zoom_pct(80)
+    assert forge_ade_blood.ui.zoom.step_zoom(14.0, 80) == forge_ade_blood.ui.zoom.font_size_from_zoom_pct(140)
+}

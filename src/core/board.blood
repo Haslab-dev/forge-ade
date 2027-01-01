@@ -333,15 +333,15 @@ pub fn BoardManager.update_task_meta(
     false
 }
 
-/// Return a fast content signature of `{workspace}/.forge/board_tasks.json` for real-time watching.
+/// Return a fast metadata-first signature of `{workspace}/.forge/board_tasks.json` for real-time watching.
+/// Avoids reading and hashing the full file on unchanged 1s watcher ticks.
 pub fn BoardManager.disk_signature(bm: BoardManager) -> str needs { std.sys.Fs } {
     let path = bm.store_path()
     if path.is_empty() || !(std.sys.Fs.exists(path) ?? false) {
         return ""
     }
-    let raw = std.sys.Fs.read_text(path) catch { _ => return "" }
-    let digest: [u8; 32] = std.hash.blake3(raw)
-    "${raw.len()}:${digest[0]}-${digest[1]}-${digest[2]}-${digest[3]}-${digest[4]}-${digest[5]}-${digest[6]}-${digest[7]}"
+    let st = std.sys.Fs.lstat(path) catch { _ => return "" }
+    "stat:${st.len}:${st.modified}"
 }
 
 /// Reload board tasks from disk when external tools edit `.forge/board_tasks.json`.

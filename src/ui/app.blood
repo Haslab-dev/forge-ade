@@ -542,7 +542,6 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.editor_path = rel_path.clone()
             s.editor_cursor_line = if line > 0 { line - 1 } else { 0 }
             add_open_editor_tab(mut s.editor_open_tabs, rel_path.clone())
-            s.editor_raw_mode = false
             s.mode = .Editor
             s.active_modal = .None
             s.pending = .OpenFile { rel_path }
@@ -688,7 +687,6 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.eng.workspace.selected_path = rel_path.clone()
             s.editor_path = rel_path.clone()
             add_open_editor_tab(mut s.editor_open_tabs, rel_path.clone())
-            s.editor_raw_mode = false
             s.pending = .OpenFile { rel_path }
         }
         .ToggleModelPicker => {
@@ -816,7 +814,7 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .ScheduleRailPopoverClose => {
             s.rail_popover_close_gen += 1
-            cmds.after(std.time.millis(420), Msg.RailPopoverCloseTick { gen: s.rail_popover_close_gen })
+            cmds.after(std.time.millis(220), Msg.RailPopoverCloseTick { gen: s.rail_popover_close_gen })
         }
         .RailPopoverCloseTick { gen } => {
             if gen == s.rail_popover_close_gen {
@@ -2033,7 +2031,6 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                     break
                 }
             }
-            s.editor_raw_mode = false
             s.mode = .Editor
             s.pending = .OpenFile { rel_path }
         }
@@ -2931,7 +2928,7 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.split_layout_mode = layout
             let sl: forge_ade_blood.ui.split_grid.SplitLayout = match layout {
                 1u8 => .DualHorizontal,
-                2u8 => .DualVertical,
+                2u8 => .ThreePane,
                 3u8 => .QuadGrid,
                 _ => .Single,
             }
@@ -4048,6 +4045,44 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.toast_message = "Font family set to ${family}"
             s.toast_tone = .Info
             s.pending = .SaveUiPrefs
+        }
+        .ResetZoom => {
+            s.eng.theme.font_size = forge_ade_blood.ui.zoom.BASE_FONT_PT
+            s.toast_message = "Zoom: 100%"
+            s.toast_tone = .Info
+            s.pending = .SaveUiPrefs
+        }
+        .ToggleSplitPane => {
+            let next_layout: u8 = if s.split_layout_mode == 0u8 { 1u8 } else { 0u8 }
+            s.split_layout_mode = next_layout
+            s.split_grid.set_layout(if next_layout == 1u8 { .DualHorizontal } else { .Single })
+        }
+        .CloseActiveTab => {
+            if s.mode == .Editor && !s.editor_path.is_empty() {
+                if s.editor_dirty {
+                    s.toast_message = "Unsaved changes — press ⌘S before closing ${workspace_leaf(s.editor_path)}"
+                    s.toast_tone = .Warning
+                } else {
+                    let target = s.editor_path.clone()
+                    let next_tabs: Vec<str> = []
+                    for et in s.editor_open_tabs {
+                        if et != target { next_tabs.push(et.clone()) }
+                    }
+                    s.editor_open_tabs = next_tabs
+                    s.editor_path = if s.editor_open_tabs.is_empty() { "" } else { s.editor_open_tabs[0].clone() }
+                    if !s.editor_path.is_empty() {
+                        s.pending = .OpenFile { rel_path: s.editor_path.clone() }
+                    }
+                }
+            } else if s.mode == .Agent && !s.active_session_id.is_empty() {
+                let target = s.active_session_id.clone()
+                let next_tabs: Vec<str> = []
+                for at in s.eng.agent_open_tabs {
+                    if at != target { next_tabs.push(at.clone()) }
+                }
+                s.eng.agent_open_tabs = next_tabs
+                s.active_session_id = if s.eng.agent_open_tabs.is_empty() { "" } else { s.eng.agent_open_tabs[0].clone() }
+            }
         }
         .AdjustFontSize { delta } => {
             let next = s.eng.theme.font_size + delta
@@ -7098,6 +7133,12 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
         v.key(ui.KeyIn.Char { ch: 114u32 }, ui.Mods { cmd: true, shift: true }, Msg.OpenModal { modal: .SshHosts })
         v.key(ui.KeyIn.Char { ch: 115u32 }, ui.Mods { cmd: true }, Msg.SaveFile)
         v.key(ui.KeyIn.Char { ch: 121u32 }, ui.Mods { cmd: true }, Msg.ApprovePendingTool)
+        v.key(ui.KeyIn.Char { ch: 119u32 }, ui.Mods { cmd: true }, Msg.CloseActiveTab)
+        v.key(ui.KeyIn.Char { ch: 92u32 }, ui.Mods { cmd: true }, Msg.ToggleSplitPane)
+        v.key(ui.KeyIn.Char { ch: 61u32 }, ui.Mods { cmd: true }, Msg.AdjustFontSize { delta: 1.4 })
+        v.key(ui.KeyIn.Char { ch: 43u32 }, ui.Mods { cmd: true }, Msg.AdjustFontSize { delta: 1.4 })
+        v.key(ui.KeyIn.Char { ch: 45u32 }, ui.Mods { cmd: true }, Msg.AdjustFontSize { delta: -1.4 })
+        v.key(ui.KeyIn.Char { ch: 48u32 }, ui.Mods { cmd: true }, Msg.ResetZoom)
         v.key(ui.KeyIn.Char { ch: 102u32 }, ui.Mods { cmd: true }, Msg.ToggleThreadFind)
         v.key(ui.KeyIn.Char { ch: 109u32 }, ui.Mods { cmd: true }, Msg.ToggleModelPicker)
         v.key(ui.KeyIn.Char { ch: 106u32 }, ui.Mods { cmd: true }, Msg.ToggleRightDrawer)

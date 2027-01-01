@@ -1,0 +1,60 @@
+namespace forge_ade_blood.ui.zoom
+
+// UI Zoom helpers ported from `../forge-ade/app/native/pkg/ui/zoom.go`.
+// Clamps display zoom between 80% and 140% (11.2pt .. 19.6pt on 14pt base).
+
+pub const ZOOM_MIN_PCT: u64 = 80
+pub const ZOOM_MAX_PCT: u64 = 140
+pub const ZOOM_DEFAULT_PCT: u64 = 100
+pub const ZOOM_STEP_PCT: u64 = 10
+pub const BASE_FONT_PT: f32 = 14.0
+
+pub fn zoom_pct_from_font_size(font_pt: f32) -> u64 {
+    let raw = ((font_pt / BASE_FONT_PT) * 100.0 + 0.5).to_u64()
+    if raw < ZOOM_MIN_PCT { ZOOM_MIN_PCT } else if raw > ZOOM_MAX_PCT { ZOOM_MAX_PCT } else { raw }
+}
+
+pub fn font_size_from_zoom_pct(pct: u64) -> f32 {
+    let c = if pct < ZOOM_MIN_PCT { ZOOM_MIN_PCT } else if pct > ZOOM_MAX_PCT { ZOOM_MAX_PCT } else { pct }
+    (c.to_f32() / 100.0) * BASE_FONT_PT
+}
+
+pub fn step_zoom(current_font_pt: f32, delta_pct: i32) -> f32 {
+    let cur = zoom_pct_from_font_size(current_font_pt).to_i32()
+    let next = cur + delta_pct
+    let clamped = if next < ZOOM_MIN_PCT.to_i32() {
+        ZOOM_MIN_PCT
+    } else if next > ZOOM_MAX_PCT.to_i32() {
+        ZOOM_MAX_PCT
+    } else {
+        next.to_u64()
+    }
+    font_size_from_zoom_pct(clamped)
+}
+
+/// Draw compact header reset pill when UI zoom differs from 100%.
+pub fn draw_zoom_pill<Msg>(
+    mut v: ui.View<Msg>,
+    font_pt: f32,
+    kt: forge_ade_blood.ui.kit.KitTheme,
+    move reset_msg: Msg,
+) {
+    let pct = zoom_pct_from_font_size(font_pt)
+    if pct == ZOOM_DEFAULT_PCT {
+        let _ = move reset_msg
+        return
+    }
+    let st = v.style(ui.Style {
+        bg: .Some(kt.accent_bg),
+        hover_bg: .Some(kt.hover),
+        border: .Some(kt.accent),
+        border_w: 1.0,
+        radius: 999.0,
+        pad: ui.Insets.xy(7.0, 2.0),
+    })
+    let st_tx = v.style(ui.Style { color: .Some(kt.accent), font: kt.font_mono(10.5, .SemiBold) })
+    v.row("hdr-zoom-pill", ui.Box { w: .Hug, h: .Fixed { pt: 22.0 }, align: .Center, style: st }) { mut v =>
+        v.on_click(move reset_msg)
+        v.text("hdr-zoom-tx", "${pct}%", st_tx)
+    }
+}

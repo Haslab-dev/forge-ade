@@ -701,6 +701,9 @@ pub enum Msg {
     SetThreadFindQuery { value: str }
     InsertComposerText { text: str }
     UndoCheckpoint
+    CloseActiveTab
+    ResetZoom
+    ToggleSplitPane
     SetGitTab { tab: GitTab }
     ToggleInlineAi
     SetInlineAiDraft { value: str }

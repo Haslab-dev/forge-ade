@@ -36,8 +36,15 @@ pub fn draw_unified_header(
         pad: ui.Insets { left: 12.0, top: 0.0, right: 14.0, bottom: 0.0, specified: true },
     })
 
-    // Clear macOS green traffic-light dot cleanly with generous breathing room.
-    let tl_pad: f32 = if s.show_sidebar && (s.mode == .Editor || s.mode == .Bots) { 4.0 } else { 34.0 }
+    // Clear live macOS traffic-light inset dynamically (rail occupies 0..50pt).
+    let tl_pad: f32 = if s.titlebar_left_inset > 54.0 {
+        let rem = s.titlebar_left_inset - 51.0
+        if rem > 48.0 { 48.0 } else { rem }
+    } else if s.show_sidebar && (s.mode == .Editor || s.mode == .Bots) {
+        4.0
+    } else {
+        34.0
+    }
 
     v.row("header", ui.Box { w: .Fill, h: .Fixed { pt: forge_ade_blood.core.theme.TOP_CAP_HEIGHT_V2 }, gap: 6.0, align: .Center, style: st_hdr_bg }) { mut v =>
         v.rect("hdr-tl-pad", ui.Box { w: .Fixed { pt: tl_pad }, h: .Fixed { pt: 1.0 } })
@@ -313,6 +320,28 @@ pub fn draw_unified_header(
             }
         }
 
+        if s.mode != .Agent {
+            let run_cnt: u64 = 0
+            for ss in s.eng.rakit.agents.sessions {
+                if ss.state == .Running { run_cnt += 1 }
+            }
+            if run_cnt > 0 {
+                let st_act = v.style(ui.Style {
+                    bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.running, 0.14)),
+                    border: .Some(forge_ade_blood.core.theme.rgbaf(pal.running, 0.40)),
+                    border_w: 1.0,
+                    radius: 999.0,
+                    pad: ui.Insets.xy(8.0, 2.5),
+                })
+                let st_act_tx = v.style(ui.Style { color: .Some(c_running), font: kt_h.font(10.5, .SemiBold) })
+                v.row("hdr-live-ag", ui.Box { w: .Hug, h: .Fixed { pt: 22.0 }, gap: 5.0, align: .Center, style: st_act }) { mut v =>
+                    v.on_click(Msg.SetMode { mode: .Agent })
+                    v.rect("hdr-la-d", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: v.style(ui.Style { bg: .Some(c_running), radius: 999.0 }) })
+                    v.text("hdr-la-t", if run_cnt == 1 { "1 Agent running" } else { "${run_cnt} Agents running" }, st_act_tx)
+                }
+            }
+        }
+        forge_ade_blood.ui.zoom.draw_zoom_pill(mut v, s.eng.theme.font_size, kt_h, Msg.ResetZoom)
         if s.mode == .Editor {
             draw_bg_shell_pill(s, mut v, pal)
             // Clean borderless ghost utility actions with BloodUI tooltips

@@ -7,14 +7,43 @@ priv fn escape_applescript(s: str) -> str {
     s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\r", " ").replace("\n", " ")
 }
 
-/// Display a native macOS desktop notification banner (safely escaped).
-pub fn send_desktop_notification(title: str, message: str) -> bool needs { std.sys.Process } {
+priv fn escape_powershell(s: str) -> str {
+    s.replace("'", "''").replace("\r", " ").replace("\n", " ")
+}
+
+/// Display a native desktop notification asynchronously (macOS `osascript`, Linux `notify-send`, Windows toast).
+/// Uses detached shell dispatch so the UI loop never stalls waiting on notification daemons.
+pub fn send_desktop_notification(title: str, message: str) -> bool needs { std.sys.Process, std.sys.Env } {
+    let os = forge_ade_blood.core.platform.current_os()
+    if os == .Linux {
+        let qt = forge_ade_blood.core.ssh.shell_quote(title)
+        let qm = forge_ade_blood.core.ssh.shell_quote(message)
+        let cmd = std.sys.command("sh")
+        cmd.args.push("-c")
+        cmd.args.push("if command -v notify-send >/dev/null 2>&1; then notify-send ${qt} ${qm} </dev/null >/dev/null 2>&1 & fi")
+        let out = std.sys.Process.run_status(cmd) catch { _ => return false }
+        return match out.status { .Code { code } => code == 0, _ => false }
+    }
+    if os == .Windows {
+        let wt = escape_powershell(title)
+        let wm = escape_powershell(message)
+        let ps = "Add-Type -AssemblyName System.Windows.Forms; $$n = New-Object System.Windows.Forms.NotifyIcon; $$n.Icon = [System.Drawing.SystemIcons]::Information; $$n.BalloonTipTitle = '${wt}'; $$n.BalloonTipText = '${wm}'; $$n.Visible = $$true; $$n.ShowBalloonTip(4000)"
+        let cmd = std.sys.command("powershell")
+        cmd.args.push("-NoProfile")
+        cmd.args.push("-WindowStyle")
+        cmd.args.push("Hidden")
+        cmd.args.push("-Command")
+        cmd.args.push(ps)
+        let out = std.sys.Process.run_status(cmd) catch { _ => return false }
+        return match out.status { .Code { code } => code == 0, _ => false }
+    }
     let safe_t = escape_applescript(title)
     let safe_m = escape_applescript(message)
     let script = "display notification \"${safe_m}\" with title \"${safe_t}\""
-    let cmd = std.sys.command("osascript")
-    cmd.args.push("-e")
-    cmd.args.push(script)
+    let qs = forge_ade_blood.core.ssh.shell_quote(script)
+    let cmd = std.sys.command("sh")
+    cmd.args.push("-c")
+    cmd.args.push("osascript -e ${qs} </dev/null >/dev/null 2>&1 &")
     let out = std.sys.Process.run_status(cmd) catch { _ => return false }
     match out.status {
         .Code { code } => code == 0,

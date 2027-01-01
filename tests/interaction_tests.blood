@@ -166,6 +166,8 @@ test "steer_turn injects note into active internal turn without cancelling and D
     assert(eng.turns[0].pending_steer[0] == "focus on tests")
     let g = forge_ade_blood.ui.split_grid.SplitGridState.new()
     g.set_layout(.DualVertical)
+    assert(g.panes.len() == 2)
+    g.set_layout(.ThreePane)
     assert(g.panes.len() == 3)
 }
 

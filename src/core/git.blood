@@ -744,10 +744,74 @@ pub fn GitEngine.tags(_g: GitEngine, repo_path: str) -> Vec<str> needs { std.sys
     out
 }
 
-pub fn GitEngine.blame_file(_g: GitEngine, repo_path: str, file_path: str) -> str needs { std.sys.Process } {
+pub fn GitEngine.blame_file(_g: GitEngine, repo_path: str, file_path: str, start_line: u64 = 1, end_line: u64 = 0) -> str needs { std.sys.Process } {
     let fp = file_path.trim()
     if fp.is_empty() { return "" }
-    run_git(repo_path, ["blame", "--date=short", "-L", "1,200", "--", fp]) catch { _ => "" }
+    if end_line >= start_line && end_line > 0 {
+        run_git(repo_path, ["blame", "--date=short", "-L", "${start_line},${end_line}", "--", fp]) catch { _ => "" }
+    } else {
+        run_git(repo_path, ["blame", "--date=short", "--", fp]) catch { _ => "" }
+    }
+}
+
+/// Diff an untracked file against `/dev/null` using `git diff --no-index`.
+pub fn GitEngine.untracked_diff(_g: GitEngine, repo_path: str, file_path: str) -> str needs { std.sys.Process } {
+    let fp = file_path.trim()
+    if fp.is_empty() { return "" }
+    let cmd = std.sys.command("git")
+    cmd.args.push("diff")
+    cmd.args.push("--no-index")
+    cmd.args.push("--")
+    cmd.args.push("/dev/null")
+    cmd.args.push(fp)
+    if !repo_path.is_empty() { cmd.cwd = repo_path.clone() }
+    let out = std.sys.Process.run_status(cmd) catch { _ => return "" }
+    out.stdout
+}
+
+/// Read a file's contents as committed at `rev` (`git show <rev>:<path>`).
+pub fn GitEngine.file_at_commit(_g: GitEngine, repo_path: str, rev: str, file_path: str) -> str needs { std.sys.Process } {
+    let r = rev.trim()
+    let fp = file_path.trim()
+    if r.is_empty() || fp.is_empty() { return "" }
+    run_git(repo_path, ["show", "${r}:${fp}"]) catch { _ => "" }
+}
+
+/// Reset current HEAD (`soft`, `mixed`, or `hard`).
+pub fn GitEngine.reset_mode(_g: GitEngine, repo_path: str, mode: str, target: str) -> str needs { std.sys.Process } {
+    let m = mode.trim()
+    let flag = if m == "soft" { "--soft" } else if m == "hard" { "--hard" } else { "--mixed" }
+    let rev = if target.trim().is_empty() { "HEAD" } else { target.trim() }
+    run_git_msg(repo_path, ["reset", flag, rev.clone()], "Reset (${m}) to ${rev}", "reset failed")
+}
+
+/// Recent reflog entries for recovery (`git reflog`).
+pub fn GitEngine.reflog(_g: GitEngine, repo_path: str, limit: u64 = 50) -> Vec<str> needs { std.sys.Process } {
+    let lim = if limit == 0 { 50 } else { limit }
+    let raw = run_git(repo_path, ["reflog", "-n", "${lim}", "--oneline"]) catch { _ => return [] }
+    let out: Vec<str> = []
+    for ln in raw.lines() {
+        let tr = ln.trim()
+        if !tr.is_empty() { out.push(tr) }
+    }
+    out
+}
+
+/// Create or delete a lightweight/annotated git tag.
+pub fn GitEngine.tag_create(_g: GitEngine, repo_path: str, name: str, msg: str = "") -> str needs { std.sys.Process } {
+    let n = name.trim()
+    if n.is_empty() { return "tag name required" }
+    if msg.trim().is_empty() {
+        run_git_msg(repo_path, ["tag", n.clone()], "Created tag ${n}", "tag create failed")
+    } else {
+        run_git_msg(repo_path, ["tag", "-a", n.clone(), "-m", msg.trim()], "Created tag ${n}", "tag create failed")
+    }
+}
+
+pub fn GitEngine.tag_delete(_g: GitEngine, repo_path: str, name: str) -> str needs { std.sys.Process } {
+    let n = name.trim()
+    if n.is_empty() { return "tag name required" }
+    run_git_msg(repo_path, ["tag", "-d", n.clone()], "Deleted tag ${n}", "tag delete failed")
 }
 
 pub fn GitEngine.file_history(_g: GitEngine, repo_path: str, file_path: str, limit: u64 = 25) -> Vec<GitCommit> needs { std.sys.Process } {
@@ -803,9 +867,44 @@ pub fn GitEngine.worktree_prune(_g: GitEngine, repo_path: str) -> str needs { st
     "Pruned stale worktrees"
 }
 
-/// List open/recent pull requests via `gh pr list` (returns `number|state|title|author|headRefName|url` lines).
-pub fn GitEngine.list_prs(_g: GitEngine, repo_path: str, state: str = "open") -> Vec<str> needs { std.sys.Process } {
+/// List open/recent PRs/MRs via `gh pr list` (GitHub) or `glab mr list` (GitLab).
+pub fn GitEngine.list_prs(g: GitEngine, repo_path: str, state: str = "open") -> Vec<str> needs { std.sys.Process } {
+    let host = g.remote_host(repo_path)
     let st = if state.trim().is_empty() { "open" } else { state.trim() }
+    if host.contains("gitlab") {
+        let gcmd = std.sys.command("glab")
+        gcmd.args.push("mr")
+        gcmd.args.push("list")
+        if st == "closed" { gcmd.args.push("--closed") } else if st == "merged" { gcmd.args.push("--merged") }
+        gcmd.args.push("--per-page")
+        gcmd.args.push("30")
+        gcmd.args.push("-F")
+        gcmd.args.push("json")
+        if !repo_path.is_empty() { gcmd.cwd = repo_path.clone() }
+        let gout = std.sys.Process.run_status(gcmd) catch { _ => return [] }
+        let raw_gl = gout.stdout.trim()
+        if raw_gl.starts_with("[") {
+            let cur = std.json.Cursor.new(raw_gl)
+            let out: Vec<str> = []
+            loop (i: u64 = 0) {
+                let it = cur.index(i) catch { _ => break }
+                let num = it.u64_or("iid", 0) catch { _ => 0 }
+                let mstate = it.str_or("state", st.clone()) catch { _ => st.clone() }
+                let title = it.str_or("title", "") catch { _ => "" }
+                let url = it.str_or("web_url", "") catch { _ => "" }
+                let branch = it.str_or("source_branch", "") catch { _ => "" }
+                let author = if (it.opt_field("author") catch { _ => .None }) is .Some(ac) {
+                    ac.str_or("username", "") catch { _ => "" }
+                } else { "" }
+                if num > 0 {
+                    out.push("${num}|${mstate}|${title}|${author}|${branch}|${url}")
+                }
+                continue(i + 1)
+            }
+            return out
+        }
+        return []
+    }
     let cmd = std.sys.command("gh")
     cmd.args.push("pr")
     cmd.args.push("list")
@@ -869,8 +968,18 @@ pub fn GitEngine.pr_create(
     }
 }
 
-/// Load pull request summary, body, and checks via `gh pr view`.
-pub fn GitEngine.pr_view_detail(_g: GitEngine, repo_path: str, num: str) -> str needs { std.sys.Process } {
+/// Load pull/merge request summary, body, and checks via `gh pr view` or `glab mr view`.
+pub fn GitEngine.pr_view_detail(g: GitEngine, repo_path: str, num: str) -> str needs { std.sys.Process } {
+    if g.remote_host(repo_path).contains("gitlab") {
+        let gcmd = std.sys.command("glab")
+        gcmd.args.push("mr")
+        gcmd.args.push("view")
+        gcmd.args.push(num.trim())
+        gcmd.args.push("--comments")
+        if !repo_path.trim().is_empty() { gcmd.cwd = repo_path.trim() }
+        let gout = std.sys.Process.run_status(gcmd) catch { _ => return "glab CLI error loading MR !${num}" }
+        return if !gout.stdout.trim().is_empty() { gout.stdout.trim() } else { gout.stderr.trim() }
+    }
     let cmd = std.sys.command("gh")
     cmd.args.push("pr")
     cmd.args.push("view")
