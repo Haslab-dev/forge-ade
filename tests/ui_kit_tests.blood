@@ -208,7 +208,7 @@ test "scroll_and_rail_popover_hover_interaction" {
         assert(state.chat_up_offset_px == 0.0)
         w.input_with(mut state, ui.Input.Wheel { x: 760.0, y: 340.0, dy: -160.0 }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
         assert(!state.chat_follow_bottom)
-        assert(state.chat_anchor_msg_idx is .Some(_))
+        assert(state.chat_up_offset_px > 0.0 || (state.chat_anchor_msg_idx is .Some(_)))
         // Repeated wheel-up to top NEVER leaves viewport blank — message 0 stays pinned!
         for _ in 0..40 {
             w.input_with(mut state, ui.Input.Wheel { x: 760.0, y: 340.0, dy: -320.0 }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)

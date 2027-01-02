@@ -392,25 +392,55 @@ pub fn estimate_chat_offsets(s: AppState, lane_w: f32) -> (f32, Vec<f32>) {
                 let tr = ln.trim()
                 if tr.starts_with("```") {
                     in_code = !in_code
-                    mh += 16.0
+                    mh += 22.0
                     continue
                 }
                 if tr.is_empty() {
-                    mh += 6.0
+                    mh += 8.0
+                    continue
+                }
+                if !in_code && tr.starts_with("|") && tr.ends_with("|") {
+                    let inner = tr[1..(tr.len() - 1)].trim()
+                    if inner.replace("-", "").replace("|", "").replace(":", "").trim().is_empty() {
+                        continue
+                    }
+                    let parts = inner.split("|")
+                    let ncols: u64 = if parts.len() > 0 { parts.len() } else { 1 }
+                    // Account for proportional multi-column table cell wrapping + 16px cell vertical padding + 1px divider.
+                    let col_cpl: u64 = if ncols == 1 {
+                        cpl
+                    } else if ncols == 2 {
+                        let c2 = (cpl * 60) / 100
+                        if c2 < 18 { 18 } else { c2 }
+                    } else {
+                        let cn = (cpl * 85) / (ncols * 100)
+                        if cn < 14 { 14 } else { cn }
+                    }
+                    let max_cell_lines: u64 = 1
+                    for part in parts {
+                        let plain_len = forge_ade_blood.ui.markdown.strip_inline_plain(part.trim()).len()
+                        let cl = (plain_len + col_cpl - 1) / col_cpl
+                        if cl > max_cell_lines { max_cell_lines = cl }
+                    }
+                    mh += (max_cell_lines.to_f32() * 21.5 * fscale) + 18.0
                     continue
                 }
                 let wrap = (ln.len() + cpl - 1) / cpl
                 lines_est += if wrap == 0 { 1 } else { wrap }
-                if !in_code && tr.starts_with("#") { mh += 8.0 }
-                if !in_code && tr.starts_with("|") { mh += 6.0 }
+                if !in_code && tr.starts_with("#") { mh += 12.0 }
             }
             if lines_est == 0 && !vis_txt.is_empty() { lines_est = 1 }
             mh += lines_est.to_f32() * (if in_code { 20.0 * fscale } else { line_h })
             if tc > 0 || has_th {
-                mh += 34.0
+                mh += 36.0
                 if expanded {
                     mh += (tc.to_f32() * 30.0) + (if has_th { 40.0 } else { 0.0 })
                 }
+            }
+            // Assistant footer action bar + changes card when tools ran.
+            if cm.role == "assistant" {
+                mh += 28.0
+                if tc > 0 { mh += 44.0 }
             }
             y += mh
         }
@@ -901,15 +931,18 @@ pub fn draw_agent_surface(
             .None => false,
         }
         let comp_idle_est = !home_empty && !sr_now && s.prompt_draft.trim().is_empty() && s.attached_files.is_empty() && !s.composer_expanded
-        let chrome_h: f32 = 42.0 + 28.0 + (if comp_idle_est { 98.0 } else { 136.0 })
+        let jump_h_est: f32 = if !s.chat_follow_bottom || s.chat_up_offset_px > 48.0 || s.chat_anchor_msg_idx is .Some(_) { 38.0 } else { 0.0 }
+        let chrome_h: f32 = 38.0 + 16.0 + (if comp_idle_est { 98.0 } else { 140.0 })
+            + jump_h_est
             + (if !s.eng.git_status.files.is_empty() { 48.0 } else { 0.0 })
             + (if s.changes_bar_expanded { 128.0 } else { 0.0 })
             + (if sr_now { 44.0 } else { 0.0 })
             + (if !s.attached_files.is_empty() { 38.0 } else { 0.0 })
-            + 20.0
+            + 12.0
         let vp_h_est: f32 = if v.height() > chrome_h + 140.0 { v.height() - chrome_h } else { 360.0 }
-        // Anchor-normalized `ListAt`: ALWAYS pin scrolled positions to a real message index `[0, msg_count-1]`
-        // with strictly bounded local offset so `v.list` can NEVER scroll into blank void even when heights differ.
+        // Real bottom-anchored `ListAt` when `chat_anchor_msg_idx is .None`: `anchor: msg_count` sums
+        // exact measured child heights (`laid.nat[j].h`), so `eff_up == 0.0` ALWAYS shows 100% of the
+        // bottom of even very tall messages/tables with zero estimation cutoff!
         let max_up_px: f32 = if est_h > vp_h_est { est_h - vp_h_est } else { 0.0 }
         let overflows = est_h > vp_h_est + 4.0
         let eff_up: f32 = match s.chat_anchor_msg_idx {
@@ -919,13 +952,14 @@ pub fn draw_agent_surface(
                 let a_end = if aidx + 1 < msg_offsets.len() { msg_offsets[aidx + 1] } else { est_h }
                 let a_h = if a_end > a_start { a_end - a_start } else { 60.0 }
                 let rem_below = if est_h > a_start { est_h - a_start } else { a_h }
-                // Never push a message above `y = 0` when remaining estimated content cannot fill the viewport!
-                let lo: f32 = if rem_below <= vp_h_est * 0.95 {
+                // Allow scrolling through 100% of tall messages (no artificial 50% cap!) while
+                // keeping remaining content filling the viewport.
+                let lo: f32 = if rem_below <= vp_h_est * 0.85 {
                     0.0
                 } else {
-                    let safe_h = if a_h > 96.0 { a_h - 64.0 } else { 0.0 }
-                    let max_by_rem = rem_below - vp_h_est * 0.95
-                    let d = if safe_h * 0.50 < max_by_rem { safe_h * 0.50 } else { max_by_rem }
+                    let safe_h = if a_h > 64.0 { a_h - 48.0 } else { 0.0 }
+                    let max_by_rem = rem_below - vp_h_est * 0.85
+                    let d = if safe_h < max_by_rem { safe_h } else { max_by_rem }
                     -d
                 }
                 if s.chat_up_offset_px < lo { lo } else if s.chat_up_offset_px > 12.0 { 12.0 } else { s.chat_up_offset_px }
@@ -941,7 +975,7 @@ pub fn draw_agent_surface(
             }
             .None => {
                 if overflows {
-                    ui.ListAt { first: 0u64, end: msg_count, anchor: msg_count, top: vp_h_est, sticky: .None, count: msg_count }
+                    ui.ListAt { first: 0u64, end: msg_count, anchor: msg_count, top: (vp_h_est - 12.0) + eff_up, sticky: .None, count: msg_count }
                 } else {
                     ui.ListAt { first: 0u64, end: msg_count, anchor: 0u64, top: 0.0, sticky: .None, count: msg_count }
                 }

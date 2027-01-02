@@ -937,6 +937,178 @@ priv fn wrap_inline_spans(
     rows
 }
 
+/// Compute the live inner prose width of the active chat lane, honoring `chat_width`
+/// (`comfortable` = 736pt, `wide` = 928pt, `full` = full pane) and open sidebars/drawers.
+priv fn compute_chat_lane_inner_px(s: AppState, win_w: f32) -> f32 {
+    if s.mode == .Studio && s.studio_tab == .Canvas {
+        let cw = if s.studio_chat_width_px >= 260.0 { s.studio_chat_width_px } else { forge_ade_blood.core.theme.STUDIO_CHAT_V2 }
+        let inner = cw - 52.0
+        return if inner < 200.0 { 200.0 } else { inner }
+    }
+    let used: f32 = forge_ade_blood.core.theme.RAIL_WIDTH_V2 + 76.0
+    if s.mode == .Bots {
+        if !s.bots_left_sidebar_hidden { used += forge_ade_blood.core.theme.BOTS_NAV_V2 }
+        if s.bots_inspector_open { used += forge_ade_blood.core.theme.BOTS_INSPECTOR_V2 }
+    } else {
+        if s.show_sidebar {
+            used += if s.sidebar_width_px >= 200.0 { s.sidebar_width_px } else { forge_ade_blood.core.theme.SIDEBAR_WIDTH_V2 }
+        }
+        if s.show_right_drawer && s.drawer_pinned {
+            used += if s.drawer_width_px >= 280.0 { s.drawer_width_px } else { forge_ade_blood.core.theme.DRAWER_WIDTH_V2 }
+        }
+    }
+    let rem = if win_w > used + 240.0 { win_w - used } else { 240.0 }
+    let pane_w = if s.mode == .Agent && s.split_layout_mode >= 2u8 {
+        rem / 2.0 - 24.0
+    } else {
+        rem
+    }
+    let lane_cap: f32 = if s.mode == .Agent && s.split_layout_mode < 2u8 {
+        if s.eng.theme.chat_width == "comfortable" {
+            forge_ade_blood.core.theme.CHAT_LANE_COMFORT - 40.0
+        } else if s.eng.theme.chat_width == "wide" {
+            forge_ade_blood.core.theme.CHAT_LANE_WIDE - 40.0
+        } else {
+            pane_w - 32.0
+        }
+    } else {
+        pane_w - 28.0
+    }
+    let safe = if pane_w - 28.0 < lane_cap { pane_w - 28.0 } else { lane_cap }
+    if safe < 220.0 { 220.0 } else { safe }
+}
+
+/// Split an oversized single token that exceeds `max_px` into chunks that fit within `max_px`,
+/// breaking cleanly after `/`, `_`, `.`, `-` when possible so a `v.row` never overflows and crushes siblings.
+priv fn split_oversized_token(
+    tok: str,
+    max_px: f32,
+    font: ui.Font,
+    extra_px: f32,
+    mut v: ui.View<Msg>,
+) -> Vec<str> {
+    let out: Vec<str> = []
+    let budget = if max_px - extra_px > 28.0 { max_px - extra_px } else { 28.0 }
+    if tok.is_empty() || v.measure_text(tok, font) <= budget {
+        out.push(tok.clone())
+        return out
+    }
+    let n = tok.len()
+    let start: u64 = 0
+    while start < n {
+        let rem = tok[start..n].clone()
+        if v.measure_text(rem, font) <= budget {
+            out.push(rem)
+            break
+        }
+        // Walk forward by UTF-8 codepoints to find the widest prefix fitting in `budget`.
+        let i = start
+        let last_fit = start
+        let last_delim = start
+        while i < n {
+            let b = tok.byte(i)
+            let step: u64 = if b < 128u8 { 1 }
+                else if (b & 224u8) == 192u8 { 2 }
+                else if (b & 240u8) == 224u8 { 3 }
+                else if (b & 248u8) == 240u8 { 4 }
+                else { 1 }
+            let next_i = if i + step <= n { i + step } else { n }
+            let cand = tok[start..next_i].clone()
+            if v.measure_text(cand, font) > budget {
+                break
+            }
+            last_fit = next_i
+            if b == 47u8 || b == 95u8 || b == 46u8 || b == 45u8 || b == 58u8 {
+                last_delim = next_i
+            }
+            i = next_i
+        }
+        let cut = if last_delim > start + 2 && (last_fit - last_delim) <= 14 {
+            last_delim
+        } else if last_fit > start {
+            last_fit
+        } else {
+            // Always advance by at least 1 codepoint to prevent infinite loops.
+            let b = tok.byte(start)
+            let step: u64 = if b < 128u8 { 1 } else if (b & 224u8) == 192u8 { 2 } else if (b & 240u8) == 224u8 { 3 } else if (b & 248u8) == 240u8 { 4 } else { 1 }
+            if start + step <= n { start + step } else { n }
+        }
+        out.push(tok[start..cut].clone())
+        start = cut
+    }
+    out
+}
+
+/// Compute content-proportional column widths for a Markdown table (`blocks[t_start..t_end]`)
+/// fitting inside `avail_w` (matching Go `mygo/ui/markdown/table.go` balanced column distribution).
+pub fn compute_table_col_widths(
+    blocks: Vec<forge_ade_blood.ui.markdown.MdBlock>,
+    t_start: u64,
+    t_end: u64,
+    avail_w: f32,
+    tbl_font: ui.Font,
+    mut v: ui.View<Msg>,
+) -> Vec<f32> {
+    let ncols: u64 = 0
+    for ri in t_start..t_end {
+        if blocks[ri] is .TableRow { cells } {
+            if cells.len() > ncols { ncols = cells.len() }
+        }
+    }
+    let widths: Vec<f32> = []
+    if ncols == 0 { return widths }
+    let div_total: f32 = if ncols > 1 { (ncols - 1).to_f32() } else { 0.0 }
+    let usable = if avail_w - div_total > 120.0 { avail_w - div_total } else { 120.0 }
+    let nat: Vec<f32> = []
+    for _ in 0..ncols { nat.push(72.0) }
+    for ri in t_start..t_end {
+        if blocks[ri] is .TableRow { cells } {
+            for ci in 0..cells.len() {
+                if ci < ncols {
+                    let plain = forge_ade_blood.ui.markdown.strip_inline_plain(cells[ci])
+                    let mw = v.measure_text(plain, tbl_font) + 28.0
+                    let capped = if mw > 2400.0 { 2400.0 } else { mw }
+                    if capped > nat[ci] { nat[ci] = capped }
+                }
+            }
+        }
+    }
+    let sum_nat: f32 = 0.0
+    for ci in 0..ncols { sum_nat += nat[ci] }
+    let min_col: f32 = if usable / ncols.to_f32() < 104.0 { usable / ncols.to_f32() } else { 104.0 }
+    if sum_nat <= usable {
+        let extra = (usable - sum_nat) / ncols.to_f32()
+        for ci in 0..ncols {
+            widths.push(nat[ci] + extra)
+        }
+        return widths
+    }
+    // Proportional sqrt-compressed weights: short columns (e.g. Phase, Status, File links)
+    // stay crisp and compact while long description columns receive ~65–72% of table width.
+    let weights: Vec<f32> = []
+    let w_sum: f32 = 0.0
+    for ci in 0..ncols {
+        let w = std.f32.sqrt(if nat[ci] < 64.0 { 64.0 } else { nat[ci] })
+        weights.push(w)
+        w_sum += w
+    }
+    let raw_sum: f32 = 0.0
+    for ci in 0..ncols {
+        let cw = if w_sum > 0.0 { usable * (weights[ci] / w_sum) } else { usable / ncols.to_f32() }
+        let clamped = if cw < min_col { min_col } else { cw }
+        widths.push(clamped)
+        raw_sum += clamped
+    }
+    // Re-normalize if min_col clamping pushed sum slightly past `usable`.
+    if raw_sum > usable + 0.5 {
+        let scale = usable / raw_sum
+        for ci in 0..ncols {
+            widths[ci] = widths[ci] * scale
+        }
+    }
+    widths
+}
+
 priv fn draw_rich_inline_text(
     s: AppState,
     kt: forge_ade_blood.ui.kit.KitTheme,
@@ -944,71 +1116,65 @@ priv fn draw_rich_inline_text(
     raw: str,
     mut v: ui.View<Msg>,
     pal: forge_ade_blood.core.theme.ColorPalette,
+    max_px_override: f32 = 0.0,
+    body_pt_override: f32 = 0.0,
+    default_bold: bool = false,
 ) {
     let spans = forge_ade_blood.ui.markdown.parse_inline_spans(raw)
     let has_rich = false
     for sp in spans {
         if !(sp.kind is .Plain) { has_rich = true; break }
     }
-    let body_pt = forge_ade_blood.core.theme.CHAT_FONT_SIZE
-    let code_pt = forge_ade_blood.core.theme.EDITOR_CODE_FONT_SIZE
-    let st_plain = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: kt.font_chat(body_pt) })
-    let st_bold = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: kt.font_chat_weight(body_pt, .SemiBold) })
-    let st_italic = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: kt.font_chat_italic(body_pt) })
-    let st_bold_italic = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: kt.font_chat_bold_italic(body_pt) })
-    let st_strike = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.placeholder)), font: kt.font_chat(body_pt) })
-    let st_strike_line = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.placeholder)) })
-    let f_plain = kt.font_chat(body_pt)
+    let body_pt = if body_pt_override > 0.0 { body_pt_override } else { forge_ade_blood.core.theme.CHAT_FONT_SIZE }
+    let code_pt = if body_pt_override > 0.0 { body_pt_override - 1.5 } else { forge_ade_blood.core.theme.EDITOR_CODE_FONT_SIZE }
+    let f_plain = if default_bold { kt.font_chat_weight(body_pt, .SemiBold) } else { kt.font_chat(body_pt) }
     let f_bold = kt.font_chat_weight(body_pt, .SemiBold)
     let f_italic = kt.font_chat_italic(body_pt)
     let f_bold_italic = kt.font_chat_bold_italic(body_pt)
     let f_link = kt.font_chat_weight(body_pt, .Medium)
     let f_code = kt.font_chat_mono(code_pt, body_pt, .Regular)
-    let st_code = v.style(ui.Style {
-        color: .Some(forge_ade_blood.core.theme.rgb(pal.text)),
-        bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.text, 0.08)),
+    let st_plain = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: f_plain })
+    let st_bold = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: f_bold })
+    let st_italic = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: f_italic })
+    let st_bold_italic = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: f_bold_italic })
+    let st_strike = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.placeholder)), font: f_plain })
+    let st_strike_line = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.placeholder)) })
+    // Crisp inline code pill matching Go `ForgeMarkdownTheme` (visible CodeBackground + hairline border + balanced padding).
+    let code_pill_bg = if pal.is_dark {
+        if pal.code_bg != pal.canvas && pal.code_bg > pal.canvas {
+            forge_ade_blood.core.theme.rgb(pal.code_bg)
+        } else {
+            ui.Color.over_srgb(forge_ade_blood.core.theme.rgb(pal.canvas), forge_ade_blood.core.theme.rgb(pal.text), 0.11)
+        }
+    } else {
+        ui.Color.over_srgb(forge_ade_blood.core.theme.rgb(pal.canvas), forge_ade_blood.core.theme.rgb(pal.text), 0.06)
+    }
+    let st_code_pill = v.style(ui.Style {
+        bg: .Some(code_pill_bg),
+        border: .Some(pal.c_border_subtle()),
+        border_w: 1.0,
         radius: 4.0,
-        pad: ui.Insets.xy(3.0, 0.0),
-        font: kt.font_chat_mono(code_pt, body_pt, .Regular),
+        pad: ui.Insets.xy(5.0, 1.0),
+    })
+    let st_code_txt = v.style(ui.Style {
+        color: .Some(forge_ade_blood.core.theme.rgb(pal.text)),
+        font: f_code,
     })
     let st_link = v.style(ui.Style {
         color: .Some(forge_ade_blood.core.theme.rgb(pal.running)),
         hover_bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.running, 0.14)),
         radius: 3.0,
-        pad: ui.Insets.xy(1.0, 0.0),
-        font: kt.font_chat_weight(body_pt, .Medium),
+        pad: ui.Insets.xy(2.0, 0.0),
+        font: f_link,
     })
     if !has_rich {
         v.text(key, forge_ade_blood.ui.markdown.strip_inline_plain(raw), st_plain)
         return
     }
-    let win_w = v.width()
-    let max_px: f32 = if s.mode == .Studio && s.studio_tab == .Canvas {
-        let cw = if s.studio_chat_width_px >= 260.0 { s.studio_chat_width_px } else { forge_ade_blood.core.theme.STUDIO_CHAT_V2 }
-        let inner = cw - 52.0
-        if inner < 200.0 { 200.0 } else { inner }
+    let max_px: f32 = if max_px_override > 0.0 {
+        if max_px_override < 64.0 { 64.0 } else { max_px_override }
     } else {
-        let used: f32 = 54.0 + 72.0
-        if s.mode == .Bots {
-            if !s.bots_left_sidebar_hidden { used += 240.0 }
-            if s.bots_inspector_open { used += 300.0 }
-        } else {
-            if s.show_sidebar {
-                used += if s.sidebar_width_px >= 200.0 { s.sidebar_width_px } else { 256.0 }
-            }
-            if s.show_right_drawer && s.drawer_pinned {
-                used += if s.drawer_width_px >= 280.0 { s.drawer_width_px } else { 344.0 }
-            }
-        }
-        let rem = win_w - used
-        let pane_w = if s.mode == .Agent && s.split_layout_mode >= 2u8 {
-            rem / 2.0 - 24.0
-        } else {
-            rem
-        }
-        // Leave a 24px safety margin so individual text runs never sub-wrap inside a row.
-        let safe = pane_w - 24.0
-        if safe < 240.0 { 240.0 } else if safe > 730.0 { 730.0 } else { safe }
+        compute_chat_lane_inner_px(s, v.width())
     }
     // Measure real pixel widths with the EXACT weight/face for each span kind so proportional Geist + Geist Mono pills wrap accurately!
     let wrapped: Vec<Vec<forge_ade_blood.ui.markdown.InlineSpan>> = []
@@ -1024,15 +1190,24 @@ priv fn draw_rich_inline_text(
             _ => f_plain,
         }
         if sp.kind is .Code || sp.kind is .Link {
-            let extra: f32 = if sp.kind is .Code { 8.0 } else { 18.0 }
-            let sw = v.measure_text(sp.text, sp_font) + extra
-            if cur_px > 0.0 && cur_px + sw > max_px {
-                wrapped.push(cur_row.clone())
-                cur_row.clear()
-                cur_px = 0.0
+            let is_file_lnk = (sp.kind is .Link) && sp.url.starts_with("file://")
+            let extra: f32 = if sp.kind is .Code { 14.0 } else if is_file_lnk { 22.0 } else { 8.0 }
+            let chunks = split_oversized_token(sp.text, max_px, sp_font, extra, mut v)
+            for ci in 0..chunks.len() {
+                let piece = chunks[ci].clone()
+                let sw = v.measure_text(piece, sp_font) + extra
+                if cur_px > 0.0 && cur_px + sw > max_px {
+                    wrapped.push(cur_row.clone())
+                    cur_row.clear()
+                    cur_px = 0.0
+                }
+                cur_row.push(forge_ade_blood.ui.markdown.InlineSpan {
+                    kind: sp.kind,
+                    text: piece,
+                    url: sp.url.clone(),
+                })
+                cur_px += sw
             }
-            cur_row.push(sp.clone())
-            cur_px += sw
             continue
         }
         let words = sp.text.split(" ")
@@ -1053,26 +1228,30 @@ priv fn draw_rich_inline_text(
                 }
             }
             if !words[wi].is_empty() {
-                let ww = v.measure_text(words[wi], sp_font)
-                let glue = is_leading_punct_tok(words[wi]) && !cur_row.is_empty()
-                if !glue && cur_px > 0.0 && cur_px + ww > max_px {
-                    wrapped.push(cur_row.clone())
-                    cur_row.clear()
-                    cur_px = 0.0
+                let w_chunks = split_oversized_token(words[wi], max_px, sp_font, 2.0, mut v)
+                for wci in 0..w_chunks.len() {
+                    let tok = w_chunks[wci].clone()
+                    let ww = v.measure_text(tok, sp_font)
+                    let glue = wci == 0 && is_leading_punct_tok(tok) && !cur_row.is_empty()
+                    if !glue && cur_px > 0.0 && cur_px + ww > max_px {
+                        wrapped.push(cur_row.clone())
+                        cur_row.clear()
+                        cur_px = 0.0
+                    }
+                    if !cur_row.is_empty() && cur_row[cur_row.len() - 1].kind == sp.kind && cur_row[cur_row.len() - 1].url == sp.url {
+                        cur_row[cur_row.len() - 1].text.push(tok)
+                    } else {
+                        cur_row.push(forge_ade_blood.ui.markdown.InlineSpan { kind: sp.kind, text: tok, url: sp.url.clone() })
+                    }
+                    cur_px += ww
                 }
-                if !cur_row.is_empty() && cur_row[cur_row.len() - 1].kind == sp.kind && cur_row[cur_row.len() - 1].url == sp.url {
-                    cur_row[cur_row.len() - 1].text.push(words[wi])
-                } else {
-                    cur_row.push(forge_ade_blood.ui.markdown.InlineSpan { kind: sp.kind, text: words[wi].clone(), url: sp.url.clone() })
-                }
-                cur_px += ww
             }
         }
     }
     if !cur_row.is_empty() {
         wrapped.push(cur_row)
     }
-    v.col(key, ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+    v.col(key, ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
         for ri in 0..wrapped.len() {
             let line_spans = wrapped[ri]
             v.row("${key}-ln$ri", ui.Box { w: .Hug, gap: 0.0, align: .Baseline }) { mut v =>
@@ -1090,7 +1269,11 @@ priv fn draw_rich_inline_text(
                                 v.rect("${key}-r${ri}slk$si", ui.Box { w: .Fixed { pt: if sw > 4.0 { sw } else { 12.0 } }, h: .Fixed { pt: 1.0 }, style: st_strike_line })
                             }
                         }
-                        .Code => v.text("${key}-r${ri}s$si", sp.text, st_code),
+                        .Code => {
+                            v.row("${key}-r${ri}sc$si", ui.Box { w: .Hug, h: .Hug, align: .Center, style: st_code_pill }) { mut v =>
+                                v.text("${key}-r${ri}s$si", sp.text, st_code_txt)
+                            }
+                        }
                         .Link => {
                             let tgt = sp.url.clone()
                             let is_file = tgt.starts_with("file://")
@@ -1149,6 +1332,12 @@ pub fn draw_markdown_message(
     let st_hr = v.style(ui.Style { bg: .Some(pal.c_border_subtle()) })
 
     let blocks = forge_ade_blood.ui.markdown.parse_blocks_rich(raw)
+    let tbl_hdr_bg = if pal.is_dark {
+        ui.Color.over_srgb(forge_ade_blood.core.theme.rgb(pal.canvas), forge_ade_blood.core.theme.rgb(pal.text), 0.06)
+    } else {
+        ui.Color.over_srgb(forge_ade_blood.core.theme.rgb(pal.canvas), forge_ade_blood.core.theme.rgb(pal.text), 0.04)
+    }
+    let tbl_stripe_bg = ui.Color.over_srgb(forge_ade_blood.core.theme.rgb(pal.canvas), forge_ade_blood.core.theme.rgb(pal.text), 0.025)
     let st_tbl_wrap = v.style(ui.Style {
         bg: .Some(forge_ade_blood.core.theme.rgb(pal.canvas)),
         border: .Some(pal.c_border()),
@@ -1157,13 +1346,16 @@ pub fn draw_markdown_message(
         clip_children: true,
     })
     let st_tbl_hdr = v.style(ui.Style {
-        bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
-        pad: ui.Insets.xy(10.0, 6.0),
+        bg: .Some(tbl_hdr_bg),
     })
-    let st_tbl_row = v.style(ui.Style {
-        pad: ui.Insets.xy(10.0, 5.0),
+    let st_tbl_row = v.style(ui.Style {})
+    let st_tbl_row_alt = v.style(ui.Style {
+        bg: .Some(tbl_stripe_bg),
     })
     let st_tbl_sep = v.style(ui.Style { bg: .Some(pal.c_border_subtle()) })
+    let tbl_avail_w = compute_chat_lane_inner_px(s, v.width()) - 4.0
+    let tbl_body_pt: f32 = 13.5
+    let tbl_measure_font = kt.font_chat(tbl_body_pt)
     let bi: u64 = 0
     while bi < blocks.len() {
         let blk = blocks[bi]
@@ -1177,17 +1369,29 @@ pub fn draw_markdown_message(
                     break
                 }
             }
+            let col_ws = compute_table_col_widths(blocks, t_start, t_end, tbl_avail_w, tbl_measure_font, mut v)
+            let ncols = col_ws.len()
             v.col("md-tbl-$msg_id-$t_start", ui.Box { w: .Fill, gap: 0.0, style: st_tbl_wrap }) { mut v =>
                 for ri in t_start..t_end {
                     if blocks[ri] is .TableRow { cells } {
                         let is_hdr = ri == t_start
+                        let row_idx = ri - t_start
                         if !is_hdr {
                             v.rect("md-tdv-$msg_id-$ri", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_tbl_sep })
                         }
-                        v.row("md-tr-$msg_id-$ri", ui.Box { w: .Fill, gap: 10.0, align: .Start, style: if is_hdr { st_tbl_hdr } else { st_tbl_row } }) { mut v =>
-                            for ci in 0..cells.len() {
-                                v.col("md-tcol-$msg_id-$ri-$ci", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
-                                    draw_rich_inline_text(s, kt, "md-tc-$msg_id-$ri-$ci", cells[ci], mut v, pal)
+                        let row_st = if is_hdr { st_tbl_hdr } else if row_idx % 2 == 0 { st_tbl_row_alt } else { st_tbl_row }
+                        v.row("md-tr-$msg_id-$ri", ui.Box { w: .Fill, gap: 0.0, align: .Start, style: row_st }) { mut v =>
+                            for ci in 0..ncols {
+                                if ci > 0 {
+                                    v.rect("md-tcv-$msg_id-$ri-$ci", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: st_tbl_sep })
+                                }
+                                let cw = col_ws[ci]
+                                let cell_txt = if ci < cells.len() { cells[ci] } else { "" }
+                                let cell_inner = if cw - 24.0 > 48.0 { cw - 24.0 } else { 48.0 }
+                                v.col("md-tcol-$msg_id-$ri-$ci", ui.Box { w: .Fixed { pt: cw }, h: .Hug, gap: 2.0, pad: ui.Insets.xy(12.0, 8.0) }) { mut v =>
+                                    if !cell_txt.is_empty() {
+                                        draw_rich_inline_text(s, kt, "md-tc-$msg_id-$ri-$ci", cell_txt, mut v, pal, cell_inner, tbl_body_pt, is_hdr)
+                                    }
                                 }
                             }
                         }

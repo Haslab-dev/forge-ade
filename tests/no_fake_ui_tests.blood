@@ -423,3 +423,58 @@ test "Opening TerminalSnippets queues LoadShellHistory to populate live shell hi
         assert(st.pending is .LoadShellHistory)
     }
 }
+
+test "Tall Markdown table chat scrolls smoothly all the way to bottom without 50 percent wall" {
+    provide { std.sys.Host } {
+        let eng = forge_ade_blood.core.engine.ForgeEngine.new("", "/tmp")
+        let sess = eng.rakit.agents.create_session("orchestrator", "/tmp", "Tall Table")
+        let sid = sess.id.clone()
+        eng.rakit.agents.append_user_message(sid, "Summarize all phases")
+        let tbl = "| Phase & Scope | Key Files |\n|---|---|\n"
+        for p in 1..8 {
+            tbl.push("| **Phase ${p}** — Detailed audit of `StartBoardTask`, `DeleteBoardTask`, `ClearPaint`, `paint_segments`, `toggle_locked`/`set_opacity`/`duplicate_layer`, `SSH_ASKPASS`, `sftp -b -` batch operations (`mkdir`/`rename`/`upload`/`download`/`rm`), and cross-platform parity verification across modules. | [board_view.blood](file:///tmp/board_view.blood), [paint_layers.blood](file:///tmp/paint_layers.blood), [studio_paint_ssh_tests.blood](file:///tmp/studio_paint_ssh_tests.blood) |\n")
+        }
+        eng.rakit.agents.append_assistant_message(sid, tbl)
+        let st = forge_ade_blood.ui.AppState.new(move eng)
+        st.active_session_id = sid
+        st.eng.theme.chat_width = "wide"
+        let (tot_h, offs) = forge_ade_blood.ui.estimate_chat_offsets(st, 928.0)
+        assert(offs.len() == 2)
+        // Table estimation must account for multi-column wrapping (> 900px for 7 dense rows).
+        assert(tot_h > 900.0)
+        // Scroll UP from bottom, then scroll DOWN in small wheel increments: must smoothly reach exact bottom!
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.ChatScrollWheel { dy: -220.0 }, ui.Cmds.new())
+        assert(!st.chat_follow_bottom && st.chat_up_offset_px > 180.0)
+        for _ in 0..8 {
+            let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.ChatScrollWheel { dy: 60.0 }, ui.Cmds.new())
+        }
+        assert(st.chat_follow_bottom && st.chat_up_offset_px == 0.0 && (st.chat_anchor_msg_idx is .None))
+        // Also jump to top of the tall last message and wheel down in 60px steps: must NOT stall halfway!
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.JumpToChatMsg { msg_idx: 1 }, ui.Cmds.new())
+        for _ in 0..40 {
+            let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.ChatScrollWheel { dy: 60.0 }, ui.Cmds.new())
+        }
+        assert(st.chat_follow_bottom && st.chat_up_offset_px == 0.0 && (st.chat_anchor_msg_idx is .None))
+        // Verify full frame renders cleanly without layout panics.
+        let w = ui.Scene.open<forge_ade_blood.ui.Msg>(4096, 1360.0, 820.0)
+        defer w.close()
+        let sh = ui.FakeShell {}
+        let tx = ui.OutlineText {}
+        let _ = w.step_outline_with(st, mut sh, tx, forge_ade_blood.ui.draw_app_test)
+        assert(w.rect_of(ui.Id.root().child("win-stack").child("root").child("workspace-col").child("content-row").child("agent-surface").child("msgs-row").child("msgs-stack").child("msgs-scroll")) is .Some(_))
+    }
+}
+
+test "resolve_ui_font_paths uses optical non-light Geist ladder on macOS" {
+    provide { std.sys.Host } {
+        let (reg, med, semi, bold) = forge_ade_blood.ui.resolve_ui_font_paths(".", "", "Geist")
+        if forge_ade_blood.core.platform.current_os() == .MacOS {
+            assert(reg.ends_with("Geist-Medium.ttf"))
+            assert(med.ends_with("Geist-SemiBold.ttf"))
+            assert(semi.ends_with("Geist-Bold.ttf"))
+            assert(bold.ends_with("Geist-Bold.ttf"))
+        } else {
+            assert(reg.ends_with("Geist-Regular.ttf"))
+        }
+    }
+}

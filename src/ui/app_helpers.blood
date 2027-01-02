@@ -638,7 +638,20 @@ pub fn resolve_ui_font_paths(
     resource_dir: str,
     family: str,
 ) -> (str, str, str, str) needs { std.sys.Env, std.sys.Fs } {
+    // On macOS, Blood's Metal rasterizer sets `CGContextSetAllowsFontSmoothing(ctx, false)`,
+    // making raw weight-400 static TTFs render optically light compared to Go ForgeADE's
+    // font-smoothed CoreText Geist (~460-480). Shift static TTFs +1 optical step on macOS
+    // (`Medium / SemiBold / Bold / Bold`) so stroke density & legibility match Go ForgeADE.
+    let mac = forge_ade_blood.core.platform.current_os() == .MacOS
     if family == "Inter" {
+        if mac {
+            return (
+                resolve_asset_path(workspace_root, resource_dir, "assets/fonts/Inter-Medium.ttf"),
+                resolve_asset_path(workspace_root, resource_dir, "assets/fonts/Inter-SemiBold.ttf"),
+                resolve_asset_path(workspace_root, resource_dir, "assets/fonts/Inter-Bold.ttf"),
+                resolve_asset_path(workspace_root, resource_dir, "assets/fonts/Inter-Bold.ttf"),
+            )
+        }
         return (
             resolve_asset_path(workspace_root, resource_dir, "assets/fonts/Inter-Regular.ttf"),
             resolve_asset_path(workspace_root, resource_dir, "assets/fonts/Inter-Medium.ttf"),
@@ -647,11 +660,27 @@ pub fn resolve_ui_font_paths(
         )
     }
     if family == "Plus Jakarta Sans" {
+        if mac {
+            return (
+                resolve_asset_path(workspace_root, resource_dir, "assets/fonts/PlusJakartaSans-Medium.ttf"),
+                resolve_asset_path(workspace_root, resource_dir, "assets/fonts/PlusJakartaSans-SemiBold.ttf"),
+                resolve_asset_path(workspace_root, resource_dir, "assets/fonts/PlusJakartaSans-Bold.ttf"),
+                resolve_asset_path(workspace_root, resource_dir, "assets/fonts/PlusJakartaSans-Bold.ttf"),
+            )
+        }
         return (
             resolve_asset_path(workspace_root, resource_dir, "assets/fonts/PlusJakartaSans-Regular.ttf"),
             resolve_asset_path(workspace_root, resource_dir, "assets/fonts/PlusJakartaSans-Medium.ttf"),
             resolve_asset_path(workspace_root, resource_dir, "assets/fonts/PlusJakartaSans-SemiBold.ttf"),
             resolve_asset_path(workspace_root, resource_dir, "assets/fonts/PlusJakartaSans-Bold.ttf"),
+        )
+    }
+    if mac {
+        return (
+            resolve_asset_path(workspace_root, resource_dir, "assets/fonts/Geist-Medium.ttf"),
+            resolve_asset_path(workspace_root, resource_dir, "assets/fonts/Geist-SemiBold.ttf"),
+            resolve_asset_path(workspace_root, resource_dir, "assets/fonts/Geist-Bold.ttf"),
+            resolve_asset_path(workspace_root, resource_dir, "assets/fonts/Geist-Bold.ttf"),
         )
     }
     (
