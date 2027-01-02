@@ -104,17 +104,201 @@ pub fn RemoteBridgeStatus.pairing_url(st: RemoteBridgeStatus) -> str {
     "http://${host}:${st.port}/?pair=${st.pairing_token}"
 }
 
-/// Probe current host networking and PWA bundle readiness (honest status, never fakes running=true).
-pub fn inspect_remote_status(workspace_root: str, port: u64 = 7890, seed: u64 = 0) -> RemoteBridgeStatus needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+/// Probe current host networking, live bridge status, paired devices, and PWA bundle readiness.
+/// `running` is true ONLY when the local HTTP bridge responds `200` on `/api/status` (zero faking).
+pub fn inspect_remote_status(workspace_root: str, port: u64 = 7890, seed: u64 = 0, data_dir: str = "") -> RemoteBridgeStatus needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let p = if port == 0 { 7890 } else { port }
     let pwa = locate_pwa_dist(workspace_root)
+    let live = probe_bridge_running(p)
+    let devs = if !data_dir.is_empty() { load_paired_devices(data_dir) } else { [] }
     RemoteBridgeStatus {
-        running: false,
-        port: if port == 0 { 7890 } else { port },
+        running: live,
+        port: p,
         lan_ip: detect_lan_ip(),
         tailscale_ip: detect_tailscale_ip(),
         pairing_token: format_pairing_code(seed),
         pwa_dist_path: pwa.clone(),
         pwa_ready: !pwa.is_empty(),
-        devices: [],
+        devices: devs,
     }
+}
+
+priv fn bridge_pid_path(data_dir: str) -> str {
+    std.path.join(data_dir, "remote_bridge.pid")
+}
+
+priv fn bridge_devices_path(data_dir: str) -> str {
+    std.path.join(data_dir, "remote_devices.json")
+}
+
+priv fn bridge_script_path(data_dir: str) -> str {
+    std.path.join(data_dir, "remote_bridge_srv.py")
+}
+
+/// Probe `http://127.0.0.1:<port>/api/status` with a short timeout to confirm live server health.
+pub fn probe_bridge_running(port: u64) -> bool needs { std.sys.Process } {
+    let p = if port == 0 { 7890 } else { port }
+    let cmd = std.sys.command("curl")
+    cmd.args.push("-fsS")
+    cmd.args.push("--max-time")
+    cmd.args.push("1")
+    cmd.args.push("http://127.0.0.1:${p}/api/status")
+    let out = std.sys.Process.run_status(cmd) catch { _ => return false }
+    match out.status {
+        .Code { code } => code == 0 && out.stdout.contains("\"forge_remote\""),
+        _ => false,
+    }
+}
+
+/// Load paired devices persisted by the local bridge server.
+pub fn load_paired_devices(data_dir: str) -> Vec<RemoteDevice> needs { std.sys.Fs } {
+    let out: Vec<RemoteDevice> = []
+    if data_dir.is_empty() { return out }
+    let p = bridge_devices_path(data_dir)
+    if !(std.sys.Fs.exists(p) ?? false) { return out }
+    let raw = std.sys.Fs.read_text(p) catch { _ => return out }
+    let tr = raw.trim()
+    if !tr.starts_with("[") { return out }
+    let cur = std.json.Cursor.new(tr)
+    loop (i: u64 = 0) {
+        let it = cur.index(i) catch { _ => break }
+        let id = it.str_or("id", "") catch { _ => "" }
+        let name = it.str_or("name", "Device") catch { _ => "Device" }
+        let role = it.str_or("role", "viewer") catch { _ => "viewer" }
+        let last_seen = it.str_or("last_seen", "") catch { _ => "" }
+        if !id.is_empty() {
+            out.push(RemoteDevice { id, name, role, last_seen })
+        }
+        continue(i + 1)
+    }
+    out
+}
+
+/// Revoke a paired device by ID from `<data_dir>/remote_devices.json`.
+pub fn revoke_paired_device(data_dir: str, device_id: str) -> bool needs { std.sys.Fs } {
+    if data_dir.is_empty() || device_id.trim().is_empty() { return false }
+    let devs = load_paired_devices(data_dir)
+    let kept: Vec<RemoteDevice> = []
+    let removed = false
+    for d in devs {
+        if d.id == device_id { removed = true } else { kept.push(d.clone()) }
+    }
+    if !removed { return false }
+    let js = "[\n"
+    for i in 0..kept.len() {
+        let d = kept[i]
+        let sep = if i + 1 < kept.len() { "," } else { "" }
+        js.push("  {\"id\":${std.json.encode<str>(d.id)},\"name\":${std.json.encode<str>(d.name)},\"role\":${std.json.encode<str>(d.role)},\"last_seen\":${std.json.encode<str>(d.last_seen)}}${sep}\n")
+    }
+    js.push("]\n")
+    let _ = forge_ade_blood.core.fsutil.write_text_atomic(bridge_devices_path(data_dir), js)
+    true
+}
+
+/// Start the local HTTP Remote Companion Bridge server serving `pwa_dist_path` + `/api/status` + `/api/pair`.
+/// Returns `.Ok(true)` ONLY after verifying live `/api/status` responds `200`.
+pub fn start_remote_bridge(
+    data_dir: str,
+    workspace_root: str,
+    port: u64,
+    pairing_code: str,
+    pwa_dist_path: str,
+) -> Result<bool, str> needs { std.sys.Fs, std.sys.Process } {
+    if data_dir.is_empty() { return .Err("data_dir required") }
+    let p = if port == 0 { 7890 } else { port }
+    let _ = stop_remote_bridge(data_dir)
+    std.sys.Fs.make_dir_all(data_dir) catch { e => return .Err("mkdir failed: $e") }
+
+    let dist_dir = if !pwa_dist_path.is_empty() { pwa_dist_path.clone() } else { locate_pwa_dist(workspace_root) }
+    let dev_file = bridge_devices_path(data_dir)
+    let py_src = "import http.server, json, os, sys, time, urllib.parse\n"
+    py_src.push("PORT = int(sys.argv[1])\n")
+    py_src.push("PAIR_CODE = sys.argv[2]\n")
+    py_src.push("DIST = sys.argv[3]\n")
+    py_src.push("DEV_FILE = sys.argv[4]\n")
+    py_src.push("WS_NAME = sys.argv[5]\n")
+    py_src.push("class Handler(http.server.SimpleHTTPRequestHandler):\n")
+    py_src.push("    def __init__(self, *a, **kw):\n")
+    py_src.push("        super().__init__(*a, directory=(DIST if DIST and os.path.isdir(DIST) else os.getcwd()), **kw)\n")
+    py_src.push("    def log_message(self, fmt, *a): pass\n")
+    py_src.push("    def _json(self, code, obj):\n")
+    py_src.push("        body = json.dumps(obj).encode('utf-8')\n")
+    py_src.push("        self.send_response(code)\n")
+    py_src.push("        self.send_header('Content-Type', 'application/json')\n")
+    py_src.push("        self.send_header('Access-Control-Allow-Origin', '*')\n")
+    py_src.push("        self.send_header('Content-Length', str(len(body)))\n")
+    py_src.push("        self.end_headers()\n")
+    py_src.push("        self.wfile.write(body)\n")
+    py_src.push("    def do_GET(self):\n")
+    py_src.push("        u = urllib.parse.urlparse(self.path)\n")
+    py_src.push("        if u.path == '/api/status':\n")
+    py_src.push("            return self._json(200, {'forge_remote': True, 'port': PORT, 'workspace': WS_NAME, 'pwa_ready': bool(DIST and os.path.isdir(DIST))})\n")
+    py_src.push("        if u.path == '/api/pair':\n")
+    py_src.push("            qs = urllib.parse.parse_qs(u.query)\n")
+    py_src.push("            code = (qs.get('code') or [''])[0].strip().upper()\n")
+    py_src.push("            name = (qs.get('name') or ['Mobile Device'])[0].strip()[:40]\n")
+    py_src.push("            if code != PAIR_CODE:\n")
+    py_src.push("                return self._json(403, {'ok': False, 'error': 'invalid pairing code'})\n")
+    py_src.push("            devs = []\n")
+    py_src.push("            try:\n")
+    py_src.push("                if os.path.exists(DEV_FILE): devs = json.load(open(DEV_FILE))\n")
+    py_src.push("            except Exception: devs = []\n")
+    py_src.push("            did = 'dev-' + str(int(time.time() * 1000))\n")
+    py_src.push("            devs.append({'id': did, 'name': name, 'role': 'controller', 'last_seen': time.strftime('%H:%M:%S')})\n")
+    py_src.push("            open(DEV_FILE, 'w').write(json.dumps(devs, indent=2))\n")
+    py_src.push("            return self._json(200, {'ok': True, 'device_id': did, 'workspace': WS_NAME})\n")
+    py_src.push("        if not (DIST and os.path.isdir(DIST)):\n")
+    py_src.push("            return self._json(200, {'forge_remote': True, 'message': 'PWA bundle not found'})\n")
+    py_src.push("        return super().do_GET()\n")
+    py_src.push("http.server.ThreadingHTTPServer.allow_reuse_address = True\n")
+    py_src.push("srv = http.server.ThreadingHTTPServer(('0.0.0.0', PORT), Handler)\n")
+    py_src.push("srv.serve_forever()\n")
+
+    let script_p = bridge_script_path(data_dir)
+    match forge_ade_blood.core.fsutil.write_text_atomic(script_p.clone(), py_src) {
+        .Err(e) => return .Err("write bridge script failed: $e"),
+        _ => {}
+    }
+    let pid_p = bridge_pid_path(data_dir)
+    let ws_name = if workspace_root.is_empty() { "workspace" } else { workspace_root.clone() }
+    let q_scr = forge_ade_blood.core.ssh.shell_quote(script_p)
+    let q_code = forge_ade_blood.core.ssh.shell_quote(pairing_code)
+    let q_dist = forge_ade_blood.core.ssh.shell_quote(dist_dir)
+    let q_dev = forge_ade_blood.core.ssh.shell_quote(dev_file)
+    let q_ws = forge_ade_blood.core.ssh.shell_quote(ws_name)
+    let q_pid = forge_ade_blood.core.ssh.shell_quote(pid_p)
+    let launch = "nohup python3 ${q_scr} ${p} ${q_code} ${q_dist} ${q_dev} ${q_ws} >/dev/null 2>&1 & echo $$! > ${q_pid}"
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args.push("-c")
+    cmd.args.push(launch)
+    let _ = std.sys.Process.run_status(cmd) catch { e => return .Err("spawn failed: $e") }
+
+    // Wait briefly (up to ~800ms) and verify `/api/status` actually responds 200 OK
+    for _ in 0..8 {
+        if probe_bridge_running(p) { return .Ok(true) }
+        let sl = std.sys.command("sleep")
+        sl.args.push("0.1")
+        let _ = try std.sys.Process.run_status(sl)
+    }
+    .Err("Bridge process did not respond on port ${p}")
+}
+
+/// Stop the running local Remote Bridge process tracked by `<data_dir>/remote_bridge.pid`.
+pub fn stop_remote_bridge(data_dir: str) -> bool needs { std.sys.Fs, std.sys.Process } {
+    if data_dir.is_empty() { return false }
+    let pid_p = bridge_pid_path(data_dir)
+    if !(std.sys.Fs.exists(pid_p) ?? false) { return false }
+    let raw = (std.sys.Fs.read_text(pid_p) catch { _ => "" }).trim()
+    let valid = !raw.is_empty()
+    for i in 0..raw.len() {
+        let b = raw.byte(i)
+        if b < '0' || b > '9' { valid = false; break }
+    }
+    if valid {
+        let kcmd = std.sys.command("kill")
+        kcmd.args.push(raw)
+        let _ = try std.sys.Process.run_status(kcmd)
+    }
+    let _ = std.sys.Fs.remove(pid_p) catch { _ => {} }
+    valid
 }

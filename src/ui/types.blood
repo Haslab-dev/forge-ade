@@ -391,6 +391,10 @@ pub enum PendingAction {
     SshDisconnectWs
     SshRefreshRemoteFiles
     RefreshRemoteStatus
+    StartRemoteBridge
+    StopRemoteBridge
+    RegenerateRemoteCode
+    RevokeRemoteDevice { id: str }
     RefreshWorkspaceDecks
     SftpMkdir { name: str }
     SftpRename { old_path: str, new_name: str }
@@ -1056,6 +1060,10 @@ pub enum Msg {
     ShowFileHistory { rel_path: str }
     SshRefreshRemoteFiles
     RefreshRemoteStatus
+    StartRemoteBridge
+    StopRemoteBridge
+    RegenerateRemoteCode
+    RevokeRemoteDevice { id: str }
     CopyRemotePairingUrl
     SftpBeginMkdir
     SftpBeginRename { remote_path: str, cur_name: str }

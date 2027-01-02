@@ -1,0 +1,49 @@
+namespace forge_ade_blood.tests.wave21_remote_qr
+
+test "QR Version 4-L matrix encodes finder, alignment, timing, dark module, and BCH format info" {
+    // ISO 18004 standard check: EC=L (01) + Mask=0 (000) == 0b111011111000100 (0x77C4)
+    assert forge_ade_blood.core.qr.format_info_bits(1u64, 0u64) == 0x77C4u64
+
+    let q = forge_ade_blood.core.qr.encode_qr("http://192.168.1.6:7890/?pair=5RC87U")
+    assert q.size == 33
+    assert q.modules.len() == 33 * 33
+    // Top-left finder corners & center
+    assert q.get(0, 0) && q.get(0, 6) && q.get(6, 0) && q.get(6, 6)
+    assert !q.get(1, 1) && q.get(3, 3)
+    // Top-right & bottom-left finders
+    assert q.get(0, 26) && q.get(3, 29)
+    assert q.get(26, 0) && q.get(29, 3)
+    // Alignment center at (26, 26)
+    assert q.get(26, 26) && !q.get(25, 25) && q.get(24, 24)
+    // Mandatory dark module at (25, 8)
+    assert q.get(25, 8)
+}
+
+test "Remote Companion Bridge HTTP server starts, pairs device, revokes, and stops cleanly" {
+    provide { std.sys.Host } {
+        let td = std.r#test.TempDir.with_prefix("forge-rem21")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let dir = td.path()
+        let test_port: u64 = 18973
+        let code = "TEST99"
+
+        let started = forge_ade_blood.core.remote.start_remote_bridge(dir, dir, test_port, code, "")
+        assert started == .Ok(true)
+        assert forge_ade_blood.core.remote.probe_bridge_running(test_port)
+
+        // Pair a device via real HTTP GET /api/pair
+        let c_pair = std.sys.command("curl")
+        c_pair.args.push("-fsS")
+        c_pair.args.push("http://127.0.0.1:${test_port}/api/pair?code=${code}&name=iPhone16")
+        let out_p = std.sys.Process.run_status(c_pair)?
+        assert out_p.stdout.contains("\"ok\": true")
+
+        let devs = forge_ade_blood.core.remote.load_paired_devices(dir)
+        assert devs.len() == 1 && devs[0].name == "iPhone16"
+
+        assert forge_ade_blood.core.remote.revoke_paired_device(dir, devs[0].id)
+        assert forge_ade_blood.core.remote.load_paired_devices(dir).is_empty()
+
+        assert forge_ade_blood.core.remote.stop_remote_bridge(dir)
+    }
+}

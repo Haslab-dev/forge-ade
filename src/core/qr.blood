@@ -1,0 +1,258 @@
+namespace forge_ade_blood.core.qr
+
+// Pure-Blood ISO/IEC 18004 QR Code Encoder (Version 4-L, 33×33 modules, up to 78 UTF-8 bytes).
+// Zero external dependencies; renders crisp scannable pairing QR codes on GPU canvas.
+
+pub struct QrMatrix {
+    pub size: u64
+    pub modules: Vec<bool>
+}
+
+pub fn QrMatrix.get(m: QrMatrix, row: u64, col: u64) -> bool {
+    if row >= m.size || col >= m.size { return false }
+    m.modules[row * m.size + col]
+}
+
+priv fn gf_mul(a: u64, b: u64) -> u64 {
+    let x = a & 0xFF
+    let y = b & 0xFF
+    let res: u64 = 0
+    for _ in 0..8 {
+        if (y & 1) != 0 { res = res ^ x }
+        let hi = x & 0x80
+        x = (x << 1) & 0xFF
+        if hi != 0 { x = x ^ 0x1D }
+        y = y >> 1
+    }
+    res
+}
+
+/// Compute 20-byte Reed-Solomon error correction codewords for Version 4-L (80 data, 20 EC).
+priv fn rs_ec_20(data: [u8]) -> Vec<u8> {
+    let gen: Vec<u64> = [1u64]
+    let alpha_i: u64 = 1
+    for _ in 0..20 {
+        let next: Vec<u64> = []
+        for _ in 0..(gen.len() + 1) { next.push(0u64) }
+        for j in 0..gen.len() {
+            next[j] = next[j] ^ gen[j]
+            next[j + 1] = next[j + 1] ^ gf_mul(gen[j], alpha_i)
+        }
+        gen = next
+        alpha_i = gf_mul(alpha_i, 2u64)
+    }
+    let rem: Vec<u64> = []
+    for _ in 0..20 { rem.push(0u64) }
+    for bi in 0..data.len() {
+        let factor = data[bi].to_u64() ^ rem[0]
+        for j in 0..19 {
+            rem[j] = rem[j + 1]
+        }
+        rem[19] = 0u64
+        for j in 0..20 {
+            rem[j] = rem[j] ^ gf_mul(gen[j + 1], factor)
+        }
+    }
+    let out: Vec<u8> = []
+    for j in 0..20 { out.push(rem[j].to_u8()) }
+    out
+}
+
+/// Compute ISO 18004 15-bit format info for `ec_bits` (L = 0b01) and `mask_id` (0..7).
+pub fn format_info_bits(ec_bits: u64, mask_id: u64) -> u64 {
+    let data = ((ec_bits & 3) << 3) | (mask_id & 7)
+    let rem = data << 10
+    let poly: u64 = 0x537
+    let bit: i64 = 14
+    while bit >= 10 {
+        if ((rem >> bit.to_u64()) & 1) != 0 {
+            rem = rem ^ (poly << (bit - 10).to_u64())
+        }
+        bit -= 1
+    }
+    ((data << 10) | rem) ^ 0x5412
+}
+
+priv fn place_finder(mut mods: Vec<bool>, mut is_fn: Vec<bool>, size: u64, r0: u64, c0: u64) {
+    let dr: i64 = -1
+    while dr <= 7 {
+        let dc: i64 = -1
+        while dc <= 7 {
+            let rr = r0.to_i64() + dr
+            let cc = c0.to_i64() + dc
+            if rr >= 0 && cc >= 0 && rr < size.to_i64() && cc < size.to_i64() {
+                let idx = rr.to_u64() * size + cc.to_u64()
+                is_fn[idx] = true
+                let in_outer = dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6
+                let on_ring = dr == 0 || dr == 6 || dc == 0 || dc == 6
+                let in_core = dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4
+                mods[idx] = in_outer && (on_ring || in_core)
+            }
+            dc += 1
+        }
+        dr += 1
+    }
+}
+
+priv fn place_alignment(mut mods: Vec<bool>, mut is_fn: Vec<bool>, size: u64, cr: u64, cc: u64) {
+    let dr: i64 = -2
+    while dr <= 2 {
+        let dc: i64 = -2
+        while dc <= 2 {
+            let r = (cr.to_i64() + dr).to_u64()
+            let c = (cc.to_i64() + dc).to_u64()
+            let idx = r * size + c
+            is_fn[idx] = true
+            let ad = if dr < 0 { 0 - dr } else { dr }
+            let ac = if dc < 0 { 0 - dc } else { dc }
+            let m = if ad > ac { ad } else { ac }
+            mods[idx] = m == 0 || m == 2
+            dc += 1
+        }
+        dr += 1
+    }
+}
+
+/// Encode `payload` (up to 78 bytes) into a scannable 33×33 Version 4-L QR matrix.
+pub fn encode_qr(payload: str) -> QrMatrix {
+    let size: u64 = 33
+    let total = size * size
+    let mods: Vec<bool> = []
+    let is_fn: Vec<bool> = []
+    for _ in 0..total {
+        mods.push(false)
+        is_fn.push(false)
+    }
+
+    // 1. Function patterns: 3 finders, 1 alignment (26,26), timing lines, dark module, format slots
+    place_finder(mut mods, mut is_fn, size, 0, 0)
+    place_finder(mut mods, mut is_fn, size, 0, size - 7)
+    place_finder(mut mods, mut is_fn, size, size - 7, 0)
+    place_alignment(mut mods, mut is_fn, size, 26, 26)
+
+    for i in 8..(size - 8) {
+        let dark = (i % 2) == 0
+        mods[6 * size + i] = dark
+        is_fn[6 * size + i] = true
+        mods[i * size + 6] = dark
+        is_fn[i * size + 6] = true
+    }
+    // Dark module at (4*V + 9, 8) = (25, 8)
+    mods[25 * size + 8] = true
+    is_fn[25 * size + 8] = true
+
+    // Reserve format info cells before placing data
+    for i in 0..9 {
+        is_fn[8 * size + i] = true
+        is_fn[i * size + 8] = true
+    }
+    for i in 0..8 {
+        is_fn[8 * size + (size - 1 - i)] = true
+        is_fn[(size - 1 - i) * size + 8] = true
+    }
+
+    // 2. Build 80-byte data codeword stream (Byte mode 0100 + 8-bit length + payload + terminator + pad)
+    let raw_len = if payload.len() > 78 { 78 } else { payload.len() }
+    let bits: Vec<bool> = []
+    // Mode indicator: 0100 (Byte)
+    bits.push(false); bits.push(true); bits.push(false); bits.push(false)
+    // Character count (8 bits)
+    let bi: i64 = 7
+    while bi >= 0 {
+        bits.push(((raw_len >> bi.to_u64()) & 1) != 0)
+        bi -= 1
+    }
+    // Payload bytes
+    for i in 0..raw_len {
+        let b = payload.byte(i)
+        let k: i64 = 7
+        while k >= 0 {
+            bits.push(((b >> k.to_u8()) & 1u8) != 0u8)
+            k -= 1
+        }
+    }
+    // Terminator (up to 4 zero bits)
+    for _ in 0..4 {
+        if bits.len() < 80 * 8 { bits.push(false) }
+    }
+    while (bits.len() % 8) != 0 {
+        bits.push(false)
+    }
+    let data_cw: Vec<u8> = []
+    let idx: u64 = 0
+    while idx + 7 < bits.len() && data_cw.len() < 80 {
+        let byte_v: u8 = 0u8
+        for j in 0..8 {
+            byte_v = (byte_v << 1) | (if bits[idx + j] { 1u8 } else { 0u8 })
+        }
+        data_cw.push(byte_v)
+        idx += 8
+    }
+    let pad_toggle = false
+    while data_cw.len() < 80 {
+        data_cw.push(if pad_toggle { 0x11u8 } else { 0xECu8 })
+        pad_toggle = !pad_toggle
+    }
+    let ec_cw = rs_ec_20(data_cw.view_of())
+
+    // Combine 80 data + 20 EC codewords into bit stream
+    let all_bits: Vec<bool> = []
+    for cw in data_cw {
+        let k: i64 = 7
+        while k >= 0 {
+            all_bits.push(((cw >> k.to_u8()) & 1u8) != 0u8)
+            k -= 1
+        }
+    }
+    for cw in ec_cw {
+        let k: i64 = 7
+        while k >= 0 {
+            all_bits.push(((cw >> k.to_u8()) & 1u8) != 0u8)
+            k -= 1
+        }
+    }
+
+    // 3. Zigzag placement + Mask 0 ((row + col) % 2 == 0)
+    let bit_pos: u64 = 0
+    let col: i64 = (size - 1).to_i64()
+    let going_up = true
+    while col >= 0 {
+        if col == 6 { col -= 1 }
+        for step in 0..size {
+            let row = if going_up { size - 1 - step } else { step }
+            for dc in 0..2u64 {
+                let c = (col - dc.to_i64()).to_u64()
+                let cell = row * size + c
+                if !is_fn[cell] {
+                    let b_val = if bit_pos < all_bits.len() { all_bits[bit_pos] } else { false }
+                    bit_pos += 1
+                    let masked = if ((row + c) % 2) == 0 { !b_val } else { b_val }
+                    mods[cell] = masked
+                }
+            }
+        }
+        going_up = !going_up
+        col -= 2
+    }
+
+    // 4. Write 15-bit format information (EC=L (01), Mask=0 (000))
+    let fmt = format_info_bits(1u64, 0u64)
+    // Primary copy around top-left finder
+    let f_rows1: [u64; 15] = [8, 8, 8, 8, 8, 8, 8, 8, 7, 5, 4, 3, 2, 1, 0]
+    let f_cols1: [u64; 15] = [0, 1, 2, 3, 4, 5, 7, 8, 8, 8, 8, 8, 8, 8, 8]
+    for i in 0..15 {
+        let bit_on = ((fmt >> (14 - i)) & 1) != 0
+        mods[f_rows1[i] * size + f_cols1[i]] = bit_on
+    }
+    // Secondary copy split across bottom-left and top-right finders
+    for i in 0..7 {
+        let bit_on = ((fmt >> (14 - i)) & 1) != 0
+        mods[(size - 1 - i) * size + 8] = bit_on
+    }
+    for i in 7..15 {
+        let bit_on = ((fmt >> (14 - i)) & 1) != 0
+        mods[8 * size + (size - 15 + i)] = bit_on
+    }
+
+    QrMatrix { size, modules: mods }
+}

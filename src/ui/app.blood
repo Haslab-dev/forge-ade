@@ -1254,6 +1254,10 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .SshRefreshRemoteFiles => s.pending = .SshRefreshRemoteFiles,
         .RefreshRemoteStatus => s.pending = .RefreshRemoteStatus,
+        .StartRemoteBridge => s.pending = .StartRemoteBridge,
+        .StopRemoteBridge => s.pending = .StopRemoteBridge,
+        .RegenerateRemoteCode => s.pending = .RegenerateRemoteCode,
+        .RevokeRemoteDevice { id } => s.pending = .RevokeRemoteDevice { id },
         .CopyRemotePairingUrl => {
             let url = s.remote_status.pairing_url()
             s.pending_clipboard_text = url
@@ -7560,8 +7564,52 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             refresh_ssh_remote_files(mut s, home)
         }
         .RefreshRemoteStatus => {
-            let seed = s.frame_now_ns + s.eng.workspace_root.len()
-            s.remote_status = forge_ade_blood.core.remote.inspect_remote_status(s.eng.workspace_root, 7890, seed)
+            let seed = if s.remote_status.pairing_token.is_empty() { s.frame_now_ns + s.eng.workspace_root.len() + 1 } else { 0 }
+            let prev_tok = s.remote_status.pairing_token.clone()
+            s.remote_status = forge_ade_blood.core.remote.inspect_remote_status(s.eng.workspace_root, 7890, seed, s.eng.data_dir)
+            if !prev_tok.is_empty() {
+                s.remote_status.pairing_token = prev_tok
+            }
+        }
+        .StartRemoteBridge => {
+            if s.remote_status.pairing_token.is_empty() {
+                s.remote_status = forge_ade_blood.core.remote.inspect_remote_status(s.eng.workspace_root, 7890, s.frame_now_ns + 7, s.eng.data_dir)
+            }
+            match forge_ade_blood.core.remote.start_remote_bridge(s.eng.data_dir, s.eng.workspace_root, s.remote_status.port, s.remote_status.pairing_token, s.remote_status.pwa_dist_path) {
+                .Ok(_) => {
+                    s.remote_status.running = true
+                    s.remote_status.devices = forge_ade_blood.core.remote.load_paired_devices(s.eng.data_dir)
+                    s.toast_message = "Remote Bridge started on port ${s.remote_status.port}"
+                    s.toast_tone = .Success
+                }
+                .Err(e) => {
+                    s.remote_status.running = false
+                    s.toast_message = "Bridge failed: $e"
+                    s.toast_tone = .Danger
+                }
+            }
+        }
+        .StopRemoteBridge => {
+            let _ = forge_ade_blood.core.remote.stop_remote_bridge(s.eng.data_dir)
+            s.remote_status.running = false
+            s.toast_message = "Remote Bridge stopped"
+            s.toast_tone = .Info
+        }
+        .RegenerateRemoteCode => {
+            let next_seed = s.frame_now_ns + s.remote_status.pairing_token.len() * 997 + 1337
+            s.remote_status.pairing_token = forge_ade_blood.core.remote.format_pairing_code(next_seed)
+            if s.remote_status.running {
+                let _ = forge_ade_blood.core.remote.start_remote_bridge(s.eng.data_dir, s.eng.workspace_root, s.remote_status.port, s.remote_status.pairing_token, s.remote_status.pwa_dist_path)
+            }
+            s.toast_message = "Rotated pairing code to ${s.remote_status.pairing_token}"
+            s.toast_tone = .Info
+        }
+        .RevokeRemoteDevice { id } => {
+            if forge_ade_blood.core.remote.revoke_paired_device(s.eng.data_dir, id.clone()) {
+                s.remote_status.devices = forge_ade_blood.core.remote.load_paired_devices(s.eng.data_dir)
+                s.toast_message = "Revoked device ${id}"
+                s.toast_tone = .Info
+            }
         }
         .RefreshWorkspaceDecks => {
             s.workspace_decks = forge_ade_blood.ui.deck_viewer.scan_workspace_decks(s.eng.workspace_root)

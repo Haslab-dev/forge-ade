@@ -2,9 +2,8 @@ namespace forge_ade_blood.ui
 
 // Remote Companion Bridge Modal ported from
 // `../forge-ade/app/native/pkg/ui/remote_modal.go` (`remote_bridge.go`).
-// Displays real host LAN IP, Tailscale IP, pairing token, pairing URL, and
-// `remote-pwa/dist` bundle readiness — honestly reporting when the live HTTP/WS
-// bridge server is not yet started (zero fake running claims).
+// Displays real host LAN IP, Tailscale IP, scannable ISO 18004 QR Code,
+// pairing token, Start/Stop HTTP Bridge server controls, and paired device revocation.
 
 pub fn draw_remote_bridge_modal(
     s: AppState,
@@ -12,7 +11,7 @@ pub fn draw_remote_bridge_modal(
     pal: forge_ade_blood.core.theme.ColorPalette,
 ) {
     let kt = s.kit_theme()
-    let mw = forge_ade_blood.ui.kit.responsive_modal_w(540.0, v.width())
+    let mw = forge_ade_blood.ui.kit.responsive_modal_w(600.0, v.width())
     let st_card = v.style(ui.Style {
         bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
         border: .Some(pal.c_border_strong()),
@@ -27,7 +26,7 @@ pub fn draw_remote_bridge_modal(
     let st_lbl = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text_muted)), font: kt.font_2xs(.SemiBold) })
     let st_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: kt.font_xs(.Medium) })
     let st_mu = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text_muted)), font: kt.font_xs(.Regular) })
-    let st_mono = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.accent)), font: kt.font_mono(12.0, .Medium) })
+    let st_mono = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.accent)), font: kt.font_mono(11.5, .Medium) })
     let st_code = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: kt.font_mono(18.0, .Bold) })
     let st_row_box = v.style(ui.Style {
         bg: .Some(forge_ade_blood.core.theme.rgb(pal.canvas)),
@@ -36,9 +35,17 @@ pub fn draw_remote_bridge_modal(
         radius: 8.0,
         pad: ui.Insets.xy(12.0, 9.0),
     })
+    let st_qr_frame = v.style(ui.Style {
+        bg: .Some(forge_ade_blood.core.theme.rgb(0xFFFFFF)),
+        border: .Some(pal.c_border_subtle()),
+        border_w: 1.0,
+        radius: 10.0,
+        pad: ui.Insets.all(8.0),
+    })
 
     let rs = s.remote_status
     let url = rs.pairing_url()
+    let qr_mat = forge_ade_blood.core.qr.encode_qr(url)
     let lan_lbl = if rs.lan_ip.is_empty() { "Not detected" } else { rs.lan_ip.clone() }
     let ts_lbl = if rs.tailscale_ip.is_empty() { "Not connected" } else { rs.tailscale_ip.clone() }
     let code_lbl = if rs.pairing_token.is_empty() { "------" } else { rs.pairing_token.clone() }
@@ -53,13 +60,102 @@ pub fn draw_remote_bridge_modal(
                     s.tabler_atlas,
                     mut v,
                     "rm-st",
-                    if rs.running { "Running" } else { "Stopped" },
+                    if rs.running { "Running :${rs.port}" } else { "Stopped" },
                     if rs.running { .Ok } else { .Muted },
                     .None,
                     kt,
                 )
             }
-            forge_ade_blood.ui.kit.icon_button(s.tabler_atlas, mut v, "rm-x", .X, .Ghost, .Sm, false, kt, Msg.CloseOverlays)
+            v.row("rm-hr", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                if rs.running {
+                    forge_ade_blood.ui.kit.button(
+                        s.tabler_atlas,
+                        mut v,
+                        "rm-stop",
+                        "Stop Bridge",
+                        forge_ade_blood.ui.kit.ButtonProps { variant: .Danger, size: .Xs },
+                        kt,
+                        Msg.StopRemoteBridge,
+                    )
+                } else {
+                    forge_ade_blood.ui.kit.button(
+                        s.tabler_atlas,
+                        mut v,
+                        "rm-start",
+                        "Start Bridge",
+                        forge_ade_blood.ui.kit.ButtonProps { variant: .Primary, size: .Xs, icon: .Some(.PlayerPlay) },
+                        kt,
+                        Msg.StartRemoteBridge,
+                    )
+                }
+                forge_ade_blood.ui.kit.icon_button(s.tabler_atlas, mut v, "rm-x", .X, .Ghost, .Sm, false, kt, Msg.CloseOverlays)
+            }
+        }
+
+        // Top Pair Section: Scannable ISO 18004 QR Code (left) + Network & Pairing Info (right)
+        v.row("rm-top", ui.Box { w: .Fill, gap: 12.0, align: .Center }) { mut v =>
+            v.col("rm-qr-box", ui.Box { w: .Fixed { pt: 148.0 }, h: .Fixed { pt: 148.0 }, align: .Center, justify: .Center, style: st_qr_frame }) { mut v =>
+                let cell: f32 = 4.0
+                let qr_px: f32 = qr_mat.size.to_f32() * cell
+                let dark_ink = forge_ade_blood.core.theme.rgb(0x0F172A)
+                v.canvas_static("rm-qr-cv", ui.Size { w: qr_px, h: qr_px }) { mut ctx =>
+                    for r in 0..qr_mat.size {
+                        let c: u64 = 0
+                        let ym = r.to_f32() * cell + cell * 0.5
+                        while c < qr_mat.size {
+                            if !qr_mat.get(r, c) {
+                                c += 1
+                                continue
+                            }
+                            let c_end = c + 1
+                            while c_end < qr_mat.size && qr_mat.get(r, c_end) {
+                                c_end += 1
+                            }
+                            let x0 = c.to_f32() * cell
+                            let x1 = c_end.to_f32() * cell
+                            ctx.line(ui.canvas.Pt.new(x0, ym), ui.canvas.Pt.new(x1, ym), ui.canvas.StrokeStyle { width: cell + 0.1, ink: dark_ink })
+                            c = c_end
+                        }
+                    }
+                }
+            }
+            v.col("rm-info", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                v.row("rm-net", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                    v.col("rm-lan", ui.Box { w: .Fill, gap: 2.0, style: st_row_box }) { mut v =>
+                        v.text("rm-lan-l", "LAN IPV4", st_lbl)
+                        v.text("rm-lan-v", lan_lbl, st_tx)
+                    }
+                    v.col("rm-ts", ui.Box { w: .Fill, gap: 2.0, style: st_row_box }) { mut v =>
+                        v.text("rm-ts-l", "TAILSCALE", st_lbl)
+                        v.text("rm-ts-v", ts_lbl, st_tx)
+                    }
+                }
+                v.row("rm-pair", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 8.0, style: st_row_box }) { mut v =>
+                    v.col("rm-pair-l", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                        v.text("rm-ul", "PAIRING URL (PORT ${rs.port})", st_lbl)
+                        v.text("rm-uv", forge_ade_blood.core.fsutil.clip_ellipsis(url, 38), st_mono)
+                    }
+                    v.col("rm-pair-c", ui.Box { w: .Hug, gap: 1.0, align: .End }) { mut v =>
+                        v.text("rm-cl", "PAIR CODE", st_lbl)
+                        v.text("rm-cv", code_lbl, st_code)
+                    }
+                }
+                v.row("rm-pwa", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 8.0, style: st_row_box }) { mut v =>
+                    v.col("rm-pwa-c", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                        v.text("rm-pwa-l", "REMOTE PWA BUNDLE", st_lbl)
+                        v.text("rm-pwa-v", forge_ade_blood.core.fsutil.clip_ellipsis(pwa_lbl, 38), st_mu)
+                    }
+                    forge_ade_blood.ui.kit.badge(
+                        s.tabler_atlas,
+                        mut v,
+                        "rm-pwa-b",
+                        if rs.pwa_ready { "Found" } else { "Missing" },
+                        if rs.pwa_ready { .Ok } else { .Warn },
+                        .Some(if rs.pwa_ready { .CircleCheck } else { .World }),
+                        kt,
+                    )
+                }
+            }
         }
 
         if !rs.running {
@@ -67,47 +163,9 @@ pub fn draw_remote_bridge_modal(
                 s.tabler_atlas,
                 mut v,
                 "rm-honest",
-                "Bridge server not started yet",
-                "Network discovery and PWA bundle detection are live. The local HTTP/WebSocket bridge server is not yet running in this Blood build, so external phones cannot pair yet.",
+                "Bridge stopped",
+                "Click Start Bridge to serve the Remote Companion PWA on port ${rs.port} with pairing code ${code_lbl}.",
                 .Info,
-                kt,
-            )
-        }
-
-        v.row("rm-net", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-            v.col("rm-lan", ui.Box { w: .Fill, gap: 2.0, style: st_row_box }) { mut v =>
-                v.text("rm-lan-l", "LAN IPV4", st_lbl)
-                v.text("rm-lan-v", lan_lbl, st_tx)
-            }
-            v.col("rm-ts", ui.Box { w: .Fill, gap: 2.0, style: st_row_box }) { mut v =>
-                v.text("rm-ts-l", "TAILSCALE IPV4", st_lbl)
-                v.text("rm-ts-v", ts_lbl, st_tx)
-            }
-        }
-
-        v.row("rm-pair", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 10.0, style: st_row_box }) { mut v =>
-            v.col("rm-pair-l", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
-                v.text("rm-ul", "PAIRING URL (PORT ${rs.port})", st_lbl)
-                v.text("rm-uv", url, st_mono)
-            }
-            v.col("rm-pair-c", ui.Box { w: .Hug, gap: 1.0, align: .End }) { mut v =>
-                v.text("rm-cl", "PAIR CODE", st_lbl)
-                v.text("rm-cv", code_lbl, st_code)
-            }
-        }
-
-        v.row("rm-pwa", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 8.0, style: st_row_box }) { mut v =>
-            v.col("rm-pwa-c", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
-                v.text("rm-pwa-l", "REMOTE PWA BUNDLE", st_lbl)
-                v.text("rm-pwa-v", pwa_lbl, st_mu)
-            }
-            forge_ade_blood.ui.kit.badge(
-                s.tabler_atlas,
-                mut v,
-                "rm-pwa-b",
-                if rs.pwa_ready { "Found" } else { "Missing" },
-                if rs.pwa_ready { .Ok } else { .Warn },
-                .Some(if rs.pwa_ready { .CircleCheck } else { .World }),
                 kt,
             )
         }
@@ -115,28 +173,50 @@ pub fn draw_remote_bridge_modal(
         v.col("rm-devs", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
             v.text("rm-dl", "PAIRED DEVICES (${rs.devices.len()})", st_lbl)
             if rs.devices.is_empty() {
-                v.text("rm-de", "No paired devices connected.", st_mu)
+                v.text("rm-de", "No paired devices connected yet. Scan the QR code after starting the bridge.", st_mu)
             } else {
                 for di in 0..rs.devices.len() {
                     let dev = rs.devices[di]
                     v.row("rm-dr-$di", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_row_box }) { mut v =>
-                        v.text("rm-dn-$di", dev.name, st_tx)
-                        forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "rm-drl-$di", dev.role, .Muted, .None, kt)
+                        v.row("rm-dl-$di", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                            v.text("rm-dn-$di", dev.name, st_tx)
+                            forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "rm-drl-$di", dev.role, .Muted, .None, kt)
+                        }
+                        forge_ade_blood.ui.kit.button(
+                            s.tabler_atlas,
+                            mut v,
+                            "rm-rev-$di",
+                            "Revoke",
+                            forge_ade_blood.ui.kit.ButtonProps { variant: .Ghost, size: .Xs, icon: .Some(.Trash) },
+                            kt,
+                            Msg.RevokeRemoteDevice { id: dev.id.clone() },
+                        )
                     }
                 }
             }
         }
 
         v.row("rm-acts", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
-            forge_ade_blood.ui.kit.button(
-                s.tabler_atlas,
-                mut v,
-                "rm-ref",
-                "Refresh Discovery",
-                forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Sm, icon: .Some(.Rotate) },
-                kt,
-                Msg.RefreshRemoteStatus,
-            )
+            v.row("rm-al", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
+                forge_ade_blood.ui.kit.button(
+                    s.tabler_atlas,
+                    mut v,
+                    "rm-ref",
+                    "Refresh",
+                    forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Sm, icon: .Some(.Rotate) },
+                    kt,
+                    Msg.RefreshRemoteStatus,
+                )
+                forge_ade_blood.ui.kit.button(
+                    s.tabler_atlas,
+                    mut v,
+                    "rm-rot",
+                    "New Code",
+                    forge_ade_blood.ui.kit.ButtonProps { variant: .Ghost, size: .Sm },
+                    kt,
+                    Msg.RegenerateRemoteCode,
+                )
+            }
             v.row("rm-ar", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
                 forge_ade_blood.ui.kit.button(
                     s.tabler_atlas,
