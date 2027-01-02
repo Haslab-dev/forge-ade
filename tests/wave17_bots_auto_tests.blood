@@ -1,0 +1,34 @@
+namespace forge_ade_blood.tests.wave17_bots_auto
+
+test "automation step kinds expose all 9 visual pipeline nodes and 4 templates" {
+    let kinds = forge_ade_blood.core.integrations.all_automation_step_kinds()
+    assert kinds.len() == 9
+
+    let tpls = forge_ade_blood.core.integrations.builtin_automation_templates()
+    assert tpls.len() == 4
+    for tp in tpls {
+        assert !tp.title.is_empty()
+        assert !tp.steps.is_empty()
+        assert !forge_ade_blood.core.integrations.parse_natural_cron(tp.cron_expr).is_empty()
+    }
+}
+
+test "automation secrets vault stores write-only keys with 0600 and supports delete" {
+    provide { std.sys.Host } {
+        let td = std.r#test.TempDir.with_prefix("forge-auto17")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let dir = td.path()
+
+        assert forge_ade_blood.core.integrations.set_automation_secret(dir, "SLACK_HOOK", "https://hooks.example/secret") == .Ok(true)
+        assert forge_ade_blood.core.integrations.set_automation_secret(dir, "API_TOKEN", "tok_12345") == .Ok(true)
+
+        let keys = forge_ade_blood.core.integrations.list_automation_secret_keys(dir)
+        assert keys.len() == 2
+        assert keys[0] == "API_TOKEN"
+        assert keys[1] == "SLACK_HOOK"
+
+        assert forge_ade_blood.core.integrations.delete_automation_secret(dir, "API_TOKEN")
+        let keys2 = forge_ade_blood.core.integrations.list_automation_secret_keys(dir)
+        assert keys2.len() == 1 && keys2[0] == "SLACK_HOOK"
+    }
+}

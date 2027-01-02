@@ -1414,6 +1414,120 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
             s.pending = .SaveBots
         }
+        .ApproveGroupAction { group_id, msg_id, approve } => s.pending = .ApproveGroupAction { group_id, msg_id, approve },
+        .CompactBotSession => {
+            if s.eng.bots.find_bot(s.active_bot_id) is .Some(b) {
+                for i in 0..s.bot_sessions.len() {
+                    if (!b.home_session_id.is_empty() && s.bot_sessions[i].id == b.home_session_id) || s.bot_sessions[i].name == b.name {
+                        let n = s.bot_sessions[i].messages.len()
+                        if n > 6 {
+                            let kept: Vec<forge_ade_blood.rakit.agent.AgentMessage> = []
+                            kept.push(forge_ade_blood.rakit.agent.AgentMessage.assistant_text("bot-cmp-${n}", "[Compacted ${n - 4} earlier messages in ${b.name}'s thread]"))
+                            for mi in (n - 4)..n {
+                                kept.push(s.bot_sessions[i].messages[mi].clone())
+                            }
+                            s.bot_sessions[i].messages = kept
+                            s.toast_message = "Compacted ${b.name} thread"
+                            s.toast_tone = .Info
+                        } else {
+                            s.toast_message = "Thread already compact"
+                            s.toast_tone = .Info
+                        }
+                        break
+                    }
+                }
+            }
+        }
+        .ResetBotSession => {
+            if s.eng.bots.find_bot(s.active_bot_id) is .Some(b) {
+                for i in 0..s.bot_sessions.len() {
+                    if (!b.home_session_id.is_empty() && s.bot_sessions[i].id == b.home_session_id) || s.bot_sessions[i].name == b.name {
+                        s.bot_sessions[i].messages.clear()
+                        s.bot_sessions[i].state = .Idle
+                        s.toast_message = "Reset ${b.name} session"
+                        s.toast_tone = .Info
+                        break
+                    }
+                }
+            }
+        }
+        .SetAutoSubtab { tab } => {
+            s.auto_subtab = tab.clone()
+            if tab == "secrets" { s.pending = .AutoLoadSecrets }
+        }
+        .CreateAutomationFromTemplate { template_id } => {
+            for tp in forge_ade_blood.core.integrations.builtin_automation_templates() {
+                if tp.id == template_id {
+                    let sid = "sched-${s.eng.integrations.schedules.len() + 1}-${tp.id}"
+                    s.eng.integrations.schedules.push(forge_ade_blood.core.integrations.ScheduleItem {
+                        id: sid,
+                        session_id: s.active_session_id.clone(),
+                        prompt: tp.prompt.clone(),
+                        status: "active",
+                        next_run: tp.cron_expr.clone(),
+                        task_id: "",
+                    })
+                    s.auto_subtab = "schedules"
+                    s.toast_message = "Created automation: ${tp.title}"
+                    s.toast_tone = .Success
+                    s.pending = .SaveSchedulesDisk
+                    break
+                }
+            }
+        }
+        .AutoBuilderAddStep { kind } => {
+            if s.auto_builder_steps.len() < 12 {
+                s.auto_builder_steps.push(kind)
+            }
+        }
+        .AutoBuilderRemoveStep { index } => {
+            if index < s.auto_builder_steps.len() && s.auto_builder_steps.len() > 1 {
+                let next_s: Vec<str> = []
+                for si in 0..s.auto_builder_steps.len() {
+                    if si != index { next_s.push(s.auto_builder_steps[si].clone()) }
+                }
+                s.auto_builder_steps = next_s
+            }
+        }
+        .AutoBuilderSetCron { value } => s.auto_builder_cron = value,
+        .AutoBuilderSetPrompt { value } => s.auto_builder_prompt = value,
+        .AutoBuilderSave => {
+            let pr = s.auto_builder_prompt.trim()
+            if !pr.is_empty() {
+                let steps_csv = ""
+                for si in 0..s.auto_builder_steps.len() {
+                    if si > 0 { steps_csv.push(" -> ") }
+                    steps_csv.push(s.auto_builder_steps[si].clone())
+                }
+                let cron_n = forge_ade_blood.core.integrations.parse_natural_cron(s.auto_builder_cron)
+                let sid = "sched-pipe-${s.eng.integrations.schedules.len() + 1}"
+                s.eng.integrations.schedules.push(forge_ade_blood.core.integrations.ScheduleItem {
+                    id: sid,
+                    session_id: s.active_session_id.clone(),
+                    prompt: "[${steps_csv}] ${pr}",
+                    status: "active",
+                    next_run: cron_n,
+                    task_id: "",
+                })
+                s.auto_builder_prompt = ""
+                s.auto_subtab = "schedules"
+                s.toast_message = "Saved pipeline automation"
+                s.toast_tone = .Success
+                s.pending = .SaveSchedulesDisk
+            }
+        }
+        .AutoSetSecretKeyDraft { value } => s.auto_secret_key_draft = value,
+        .AutoSetSecretValDraft { value } => s.auto_secret_val_draft = value,
+        .AutoSaveSecret => {
+            let k = s.auto_secret_key_draft.trim()
+            let v_sec = s.auto_secret_val_draft.clone()
+            if !k.is_empty() && !v_sec.is_empty() {
+                s.auto_secret_key_draft = ""
+                s.auto_secret_val_draft = ""
+                s.pending = .AutoSaveSecret { key: k, value: v_sec }
+            }
+        }
+        .AutoDeleteSecret { key } => s.pending = .AutoDeleteSecret { key },
         .SshForgetHostKey => s.pending = .SshForgetHostKey,
         .StudioExportAssetHtml { index } => s.pending = .StudioExportAssetHtml { index },
         .SaveStudioSettings => {
@@ -5838,9 +5952,38 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                     for ti in 0..cap {
                         queued_bots.push(chosen[ti].clone())
                     }
-                    s.bot_async_queue = queued_bots
-                    s.bot_async_group_prompt = prompt.clone()
-                    start_next_group_bot_stream(mut s, gi)
+                    if s.eng.bots.groups[gi].before_act == "ask" && !queued_bots.is_empty() {
+                        let names = ""
+                        for qbi in 0..queued_bots.len() {
+                            if qbi > 0 { names.push(", ") }
+                            let bn = if s.eng.bots.find_bot(queued_bots[qbi]) is .Some(bt) { bt.name.clone() } else { queued_bots[qbi].clone() }
+                            names.push(bn)
+                        }
+                        let apr_mid = "gm-apr-${s.eng.bots.groups[gi].messages.len() + 1}"
+                        s.eng.bots.groups[gi].messages.push(forge_ade_blood.core.bots.BotGroupMessage {
+                            id: apr_mid.clone(),
+                            sender_id: "system",
+                            sender_name: "Group Policy",
+                            sender_kind: "system",
+                            for_bot_id: queued_bots[0].clone(),
+                            content: "",
+                            approval: .Some(forge_ade_blood.core.bots.BotGroupApproval {
+                                id: "apr-${apr_mid}",
+                                title: "Approve action for ${names}?",
+                                summary: "Group `beforeAct` is set to `ask`. Approve to run: ${forge_ade_blood.core.fsutil.clip_ellipsis(prompt, 120)}",
+                                task_prompt: prompt.clone(),
+                                bot_id: queued_bots[0].clone(),
+                                resolved: false,
+                                decision: "",
+                            }),
+                        })
+                        let _ = try s.eng.bots.save()
+                        s.status_banner = "Awaiting group approval"
+                    } else {
+                        s.bot_async_queue = queued_bots
+                        s.bot_async_group_prompt = prompt.clone()
+                        start_next_group_bot_stream(mut s, gi)
+                    }
                 }
                 return true
             }
@@ -7137,6 +7280,66 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                 s.ssh_draft_key = picked
                 s.ssh_draft_auth = "key_file"
                 s.ssh_key_missing = false
+            }
+        }
+        .ApproveGroupAction { group_id, msg_id, approve } => {
+            for gi in 0..s.eng.bots.groups.len() {
+                if s.eng.bots.groups[gi].id == group_id {
+                    for mi in 0..s.eng.bots.groups[gi].messages.len() {
+                        if s.eng.bots.groups[gi].messages[mi].id == msg_id {
+                            let cur_apr = s.eng.bots.groups[gi].messages[mi].approval.clone()
+                            if cur_apr is .Some(apr) {
+                                let updated = forge_ade_blood.core.bots.BotGroupApproval {
+                                    id: apr.id.clone(),
+                                    title: apr.title.clone(),
+                                    summary: apr.summary.clone(),
+                                    task_prompt: apr.task_prompt.clone(),
+                                    bot_id: apr.bot_id.clone(),
+                                    resolved: true,
+                                    decision: if approve { "approved" } else { "skipped" },
+                                }
+                                s.eng.bots.groups[gi].messages[mi].approval = .Some(updated)
+                                if approve && !apr.bot_id.is_empty() {
+                                    s.eng.bots.groups[gi].messages[mi].tasks.push(forge_ade_blood.core.bots.BotGroupTaskRef {
+                                        session_id: "bot-${apr.bot_id}",
+                                        bot_id: apr.bot_id.clone(),
+                                        title: "Group task · ${forge_ade_blood.core.fsutil.clip_ellipsis(apr.task_prompt, 48)}",
+                                        status: "running",
+                                    })
+                                    s.bot_async_queue = [apr.bot_id.clone()]
+                                    s.bot_async_group_prompt = apr.task_prompt.clone()
+                                    start_next_group_bot_stream(mut s, gi)
+                                }
+                                let _ = try s.eng.bots.save()
+                            }
+                            break
+                        }
+                    }
+                    break
+                }
+            }
+        }
+        .AutoLoadSecrets => {
+            s.auto_secret_keys = forge_ade_blood.core.integrations.list_automation_secret_keys(s.eng.data_dir)
+        }
+        .AutoSaveSecret { key, value } => {
+            match forge_ade_blood.core.integrations.set_automation_secret(s.eng.data_dir, key.clone(), value) {
+                .Ok(_) => {
+                    s.auto_secret_keys = forge_ade_blood.core.integrations.list_automation_secret_keys(s.eng.data_dir)
+                    s.toast_message = "Stored secret ${key} (0600)"
+                    s.toast_tone = .Success
+                }
+                .Err(e) => {
+                    s.toast_message = "Secret save failed: $e"
+                    s.toast_tone = .Danger
+                }
+            }
+        }
+        .AutoDeleteSecret { key } => {
+            if forge_ade_blood.core.integrations.delete_automation_secret(s.eng.data_dir, key.clone()) {
+                s.auto_secret_keys = forge_ade_blood.core.integrations.list_automation_secret_keys(s.eng.data_dir)
+                s.toast_message = "Deleted secret ${key}"
+                s.toast_tone = .Info
             }
         }
         .StudioExportPaintPpm => {

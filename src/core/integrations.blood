@@ -243,3 +243,135 @@ pub fn current_local_cron_clock() -> Option<(u64, u64, u64, u64, u64, str)> need
     let dow = match parse_cron_u64(ps[4]) { .Some(n) => n, .None => return .None }
     .Some((min, hr, dom, mon, dow, key))
 }
+
+/// Built-in automation template matching Go `automations_view.go`.
+@derive(Eq, Show)
+pub struct AutomationTemplate {
+    pub id: str
+    pub title: str
+    pub description: str
+    pub cron_expr: str
+    pub prompt: str
+    pub steps: Vec<str> = []
+}
+
+/// All 9 visual automation step kinds (`automations_flow.go`).
+pub fn all_automation_step_kinds() -> Vec<(str, str)> {
+    [
+        ("trigger", "Cron Trigger"),
+        ("agent", "Agent Prompt"),
+        ("shell", "Shell Command"),
+        ("git_check", "Git Diff Check"),
+        ("approval", "Approval Gate"),
+        ("webhook", "HTTP Webhook"),
+        ("file_write", "Write Report"),
+        ("notify", "Desktop Notify"),
+        ("branch", "Condition"),
+    ]
+}
+
+/// Built-in automation templates ready for 1-click creation.
+pub fn builtin_automation_templates() -> Vec<AutomationTemplate> {
+    [
+        AutomationTemplate {
+            id: "tpl-standup",
+            title: "Daily Standup Summary",
+            description: "Summarize yesterday's commits, open PRs, and Kanban blockers every weekday morning.",
+            cron_expr: "0 9 * * 1-5",
+            prompt: "Summarize git log from the last 24h and open Kanban board tasks into a concise standup brief.",
+            steps: ["trigger", "git_check", "agent", "notify"],
+        },
+        AutomationTemplate {
+            id: "tpl-security",
+            title: "PR & Diff Security Audit",
+            description: "Scan staged and recent diffs for secrets, injection risks, and missing auth checks.",
+            cron_expr: "0 18 * * 1-5",
+            prompt: "Audit recent git diffs for hardcoded secrets, command injection, and permission regressions.",
+            steps: ["trigger", "git_check", "agent", "approval", "file_write"],
+        },
+        AutomationTemplate {
+            id: "tpl-tests",
+            title: "Nightly Build & Test Sweep",
+            description: "Run project checks and unit tests overnight, notifying on any failure.",
+            cron_expr: "0 2 * * *",
+            prompt: "Run the project test suite and report any failing tests with root-cause analysis.",
+            steps: ["trigger", "shell", "branch", "agent", "notify"],
+        },
+        AutomationTemplate {
+            id: "tpl-deps",
+            title: "Weekly Dependency Hygiene",
+            description: "Review outdated packages and draft a safe upgrade checklist every Monday.",
+            cron_expr: "0 9 * * 1",
+            prompt: "Inspect project manifests for outdated dependencies and summarize safe upgrade steps.",
+            steps: ["trigger", "agent", "file_write", "webhook"],
+        },
+    ]
+}
+
+priv fn secrets_vault_path(data_dir: str) -> str {
+    std.path.join(data_dir, "automation_secrets.json")
+}
+
+/// Load only secret key names (never returns plaintext values to UI) from `0600` vault.
+pub fn list_automation_secret_keys(data_dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    if data_dir.is_empty() { return out }
+    let p = secrets_vault_path(data_dir)
+    if !(std.sys.Fs.exists(p) ?? false) { return out }
+    let raw = std.sys.Fs.read_text(p) catch { _ => return out }
+    let map = std.json.decode<Map<str, str>>(raw) catch { _ => return out }
+    for (k, _) in map.entries() {
+        if !k.trim().is_empty() { out.push(k.clone()) }
+    }
+    out.sort()
+    out
+}
+
+/// Store or update a secret in `<data_dir>/automation_secrets.json` and enforce `chmod 600` on Unix.
+pub fn set_automation_secret(data_dir: str, key: str, value: str) -> Result<bool, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let k = key.trim()
+    if data_dir.is_empty() || k.is_empty() || value.is_empty() {
+        return .Err("Secret key and value are required")
+    }
+    std.sys.Fs.make_dir_all(data_dir) catch { e => return .Err("mkdir failed: $e") }
+    let p = secrets_vault_path(data_dir)
+    let map: Map<str, str> = if std.sys.Fs.exists(p) ?? false {
+        let raw = std.sys.Fs.read_text(p) catch { _ => "{}" }
+        std.json.decode<Map<str, str>>(raw) catch { _ => Map.new() }
+    } else {
+        Map.new()
+    }
+    map.insert(k, value.clone())
+    match forge_ade_blood.core.fsutil.write_text_atomic(p.clone(), std.json.encode<Map<str, str>>(map)) {
+        .Ok(_) => {
+            let os = forge_ade_blood.core.platform.current_os()
+            if os != .Windows {
+                let cm = std.sys.command("chmod")
+                cm.args.push("600")
+                cm.args.push(p)
+                let _ = try std.sys.Process.run_status(cm)
+            }
+            .Ok(true)
+        }
+        .Err(e) => .Err("write failed: $e"),
+    }
+}
+
+/// Delete a secret key from `<data_dir>/automation_secrets.json`.
+pub fn delete_automation_secret(data_dir: str, key: str) -> bool needs { std.sys.Fs } {
+    let k = key.trim()
+    if data_dir.is_empty() || k.is_empty() { return false }
+    let p = secrets_vault_path(data_dir)
+    if !(std.sys.Fs.exists(p) ?? false) { return false }
+    let raw = std.sys.Fs.read_text(p) catch { _ => return false }
+    let map = std.json.decode<Map<str, str>>(raw) catch { _ => return false }
+    let next: Map<str, str> = Map.new()
+    let removed = false
+    for (ek, ev) in map.entries() {
+        if ek == k { removed = true } else { next.insert(ek.clone(), ev.clone()) }
+    }
+    if removed {
+        let _ = forge_ade_blood.core.fsutil.write_text_atomic(p, std.json.encode<Map<str, str>>(next))
+    }
+    removed
+}

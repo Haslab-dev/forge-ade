@@ -380,6 +380,10 @@ pub enum PendingAction {
     StudioCreateArtifact { title: str, kind: str }
     StudioExportToRepo { index: u64 }
     GitApplyLine { old_ln: u64, new_ln: u64, raw_code: str, is_add: bool, reverse: bool }
+    ApproveGroupAction { group_id: str, msg_id: str, approve: bool }
+    AutoLoadSecrets
+    AutoSaveSecret { key: str, value: str }
+    AutoDeleteSecret { key: str }
     SshTestProfile
     SshDisconnectWs
     SshRefreshRemoteFiles
@@ -865,6 +869,20 @@ pub enum Msg {
     StudioAttachToBoard
     SetBotModelBound { bot_id: str, provider_id: str, model_id: str }
     GitApplyLine { old_ln: u64, new_ln: u64, raw_code: str, is_add: bool, reverse: bool }
+    ApproveGroupAction { group_id: str, msg_id: str, approve: bool }
+    CompactBotSession
+    ResetBotSession
+    SetAutoSubtab { tab: str }
+    CreateAutomationFromTemplate { template_id: str }
+    AutoBuilderAddStep { kind: str }
+    AutoBuilderRemoveStep { index: u64 }
+    AutoBuilderSetCron { value: str }
+    AutoBuilderSetPrompt { value: str }
+    AutoBuilderSave
+    AutoSetSecretKeyDraft { value: str }
+    AutoSetSecretValDraft { value: str }
+    AutoSaveSecret
+    AutoDeleteSecret { key: str }
     PaintPointerDown { x: f32, y: f32 }
     PaintPointerMove { x: f32, y: f32 }
     PaintPointerUp
@@ -1622,6 +1640,13 @@ pub struct AppState {
     studio_new_title_draft: str = ""
     studio_new_kind_draft: str = "html_art"
     bot_isolation: forge_ade_blood.core.bot_isolation.BotIsolationState = forge_ade_blood.core.bot_isolation.BotIsolationState.new()
+    auto_subtab: str = "schedules"
+    auto_builder_steps: Vec<str> = ["trigger", "agent", "notify"]
+    auto_builder_cron: str = "0 9 * * 1-5"
+    auto_builder_prompt: str = ""
+    auto_secret_keys: Vec<str> = []
+    auto_secret_key_draft: str = ""
+    auto_secret_val_draft: str = ""
 }
 
 pub fn AppState.new(move eng: forge_ade_blood.core.engine.ForgeEngine) -> AppState {

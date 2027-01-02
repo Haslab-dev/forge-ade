@@ -107,12 +107,16 @@ pub fn draw_automations_surface(
                 v.text("auto-t", "Automations", st_h1)
                 forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "auto-cnt", "${total_n} schedules", .Muted, .None, kt)
             }
-            v.row("auto-hr", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            v.row("auto-hr", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                chip_btn(mut v, "auto-tb-s", "Schedules", "", s.auto_subtab == "schedules" || s.auto_subtab.is_empty(), pal, Msg.SetAutoSubtab { tab: "schedules" })
+                chip_btn(mut v, "auto-tb-t", "Templates", "", s.auto_subtab == "templates", pal, Msg.SetAutoSubtab { tab: "templates" })
+                chip_btn(mut v, "auto-tb-b", "Step Builder", "", s.auto_subtab == "builder", pal, Msg.SetAutoSubtab { tab: "builder" })
+                chip_btn(mut v, "auto-tb-k", "Secrets (${s.auto_secret_keys.len()})", "", s.auto_subtab == "secrets", pal, Msg.SetAutoSubtab { tab: "secrets" })
                 forge_ade_blood.ui.kit.button(
                     s.tabler_atlas,
                     mut v,
                     "auto-cfg",
-                    "Configure in Settings",
+                    "Settings",
                     forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Sm, icon: .Some(.Settings) },
                     kt,
                     Msg.SetSettingsSection { section: .Automations },
@@ -146,7 +150,109 @@ pub fn draw_automations_surface(
                 v.end(move k4)
             }
 
-            if s.eng.integrations.schedules.is_empty() {
+            if s.auto_subtab == "templates" {
+                let tpls = forge_ade_blood.core.integrations.builtin_automation_templates()
+                v.text("auto-tpl-h", "AUTOMATION TEMPLATES (${tpls.len()})", st_mu)
+                for ti in 0..tpls.len() {
+                    let tp = tpls[ti]
+                    let cg = forge_ade_blood.ui.kit.open_card(mut v, "auto-tpl-$ti", 14.0, 8.0, kt)
+                    defer v.end(move cg)
+                    v.row("atpl-r-$ti", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.row("atpl-l-$ti", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                            let _ = forge_ade_blood.ui.kit.icon(s.tabler_atlas, mut v, "atpl-i-$ti", .Sparkles, .Accent, 15.0)
+                            v.text("atpl-t-$ti", tp.title, st_hdr)
+                            v.text("atpl-c-$ti", tp.cron_expr, st_mono)
+                        }
+                        forge_ade_blood.ui.kit.button(
+                            s.tabler_atlas,
+                            mut v,
+                            "atpl-use-$ti",
+                            "Use Template",
+                            forge_ade_blood.ui.kit.ButtonProps { variant: .Primary, size: .Xs, icon: .Some(.Plus) },
+                            kt,
+                            Msg.CreateAutomationFromTemplate { template_id: tp.id.clone() },
+                        )
+                    }
+                    v.text("atpl-d-$ti", tp.description, st_mu)
+                    v.row("atpl-st-$ti", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                        for si in 0..tp.steps.len() {
+                            if si > 0 {
+                                let _ = forge_ade_blood.ui.kit.icon(s.tabler_atlas, mut v, "atpl-a-$ti-$si", .ArrowRight, .Muted, 11.0)
+                            }
+                            forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "atpl-b-$ti-$si", tp.steps[si], .Muted, .None, kt)
+                        }
+                    }
+                }
+            } else if s.auto_subtab == "builder" {
+                let all_kinds = forge_ade_blood.core.integrations.all_automation_step_kinds()
+                let cg = forge_ade_blood.ui.kit.open_card(mut v, "auto-bld-card", 14.0, 10.0, kt)
+                defer v.end(move cg)
+                v.text("abld-h", "9-Kind Visual Step Pipeline Builder", st_hdr)
+                v.text("abld-s", "Click any step kind below to append it to your automation pipeline, configure cron & prompt, then save.", st_mu)
+                v.row("abld-pal1", ui.Box { w: .Fill, gap: 5.0, align: .Center }) { mut v =>
+                    for ki in 0..5 {
+                        if ki < all_kinds.len() {
+                            let (k_id, k_lbl) = all_kinds[ki]
+                            chip_btn(mut v, "abld-k-$ki", "+ ${k_lbl}", "", false, pal, Msg.AutoBuilderAddStep { kind: k_id.clone() })
+                        }
+                    }
+                }
+                v.row("abld-pal2", ui.Box { w: .Fill, gap: 5.0, align: .Center }) { mut v =>
+                    for ki in 5..all_kinds.len() {
+                        let (k_id, k_lbl) = all_kinds[ki]
+                        chip_btn(mut v, "abld-k-$ki", "+ ${k_lbl}", "", false, pal, Msg.AutoBuilderAddStep { kind: k_id.clone() })
+                    }
+                }
+                v.row("abld-pipe", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                    for si in 0..s.auto_builder_steps.len() {
+                        if si > 0 {
+                            let _ = forge_ade_blood.ui.kit.icon(s.tabler_atlas, mut v, "abld-ar-$si", .ArrowRight, .Muted, 12.0)
+                        }
+                        chip_btn(mut v, "abld-st-$si", "${si + 1}. ${s.auto_builder_steps[si]} ×", "", true, pal, Msg.AutoBuilderRemoveStep { index: si })
+                    }
+                }
+                forge_ade_blood.ui.kit.field_input(mut v, "abld-cron", "Cron or natural schedule (e.g. 0 9 * * 1-5 or daily morning)", s.auto_builder_cron, 30.0, kt.font_mono(12.0, .Regular), false, kt, { move val => Msg.AutoBuilderSetCron { value: val } })
+                forge_ade_blood.ui.kit.field_input(mut v, "abld-pr", "Agent prompt / instructions for this pipeline...", s.auto_builder_prompt, 56.0, kt.font(12.0, .Regular), true, kt, { move val => Msg.AutoBuilderSetPrompt { value: val } })
+                v.row("abld-acts", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.text("abld-norm", "Normalized: ${forge_ade_blood.core.integrations.parse_natural_cron(s.auto_builder_cron)}", st_mono)
+                    primary_btn_state(mut v, "abld-save", "Save Automation", "", !s.auto_builder_prompt.trim().is_empty(), pal, Msg.AutoBuilderSave)
+                }
+            } else if s.auto_subtab == "secrets" {
+                let cg = forge_ade_blood.ui.kit.open_card(mut v, "auto-sec-card", 14.0, 10.0, kt)
+                defer v.end(move cg)
+                v.row("asec-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.row("asec-hl", ui.Box { w: .Hug, gap: 7.0, align: .Center }) { mut v =>
+                        let _ = forge_ade_blood.ui.kit.icon(s.tabler_atlas, mut v, "asec-ic", .ShieldCheck, .Ok, 16.0)
+                        v.text("asec-t", "Automation Secrets Vault (0600)", st_hdr)
+                    }
+                    forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "asec-b", "Write-only values", .Ok, .None, kt)
+                }
+                v.text("asec-d", "Stored locally in ~/.forge-ade/automation_secrets.json with chmod 600. Secret values are never displayed back in the UI.", st_mu)
+                v.row("asec-form", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                    forge_ade_blood.ui.kit.field_input(mut v, "asec-k", "SECRET_KEY_NAME", s.auto_secret_key_draft, 30.0, kt.font_mono(12.0, .Regular), false, kt, { move val => Msg.AutoSetSecretKeyDraft { value: val } })
+                    forge_ade_blood.ui.kit.field_input(mut v, "asec-v", "Secret value...", s.auto_secret_val_draft, 30.0, kt.font_mono(12.0, .Regular), false, kt, { move val => Msg.AutoSetSecretValDraft { value: val } })
+                    primary_btn_state(mut v, "asec-add", "Store Secret", "", !s.auto_secret_key_draft.trim().is_empty() && !s.auto_secret_val_draft.is_empty(), pal, Msg.AutoSaveSecret)
+                }
+                if s.auto_secret_keys.is_empty() {
+                    v.text("asec-em", "No automation secrets stored yet.", st_mu)
+                } else {
+                    for ski in 0..s.auto_secret_keys.len() {
+                        let sk = s.auto_secret_keys[ski]
+                        v.row("asec-r-$ski", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                            v.text("asec-rn-$ski", "${sk}  =  ••••••••", st_mono)
+                            forge_ade_blood.ui.kit.button(
+                                s.tabler_atlas,
+                                mut v,
+                                "asec-rm-$ski",
+                                "Delete",
+                                forge_ade_blood.ui.kit.ButtonProps { variant: .Ghost, size: .Xs, icon: .Some(.Trash) },
+                                kt,
+                                Msg.AutoDeleteSecret { key: sk.clone() },
+                            )
+                        }
+                    }
+                }
+            } else if s.eng.integrations.schedules.is_empty() {
                 forge_ade_blood.ui.kit.empty_state(
                     s.tabler_atlas,
                     mut v,

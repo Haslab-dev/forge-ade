@@ -283,9 +283,62 @@ pub fn draw_bots_surface(
                                                         }
                                                     }
                                                 } else {
-                                                    v.col("gm-b-$mi", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
-                                                        v.text("gm-bn-$mi", if gm.for_bot_id.is_empty() { gm.sender_name.clone() } else { "${gm.sender_name} → ${gm.for_bot_id}" }, st_muted)
-                                                        draw_markdown_message(s, "gm-${gm.id}", gm.content, mut v, pal)
+                                                    let to_name = if gm.for_bot_id.is_empty() {
+                                                        ""
+                                                    } else if s.eng.bots.find_bot(gm.for_bot_id) is .Some(tb) {
+                                                        tb.name.clone()
+                                                    } else {
+                                                        gm.for_bot_id.clone()
+                                                    }
+                                                    v.col("gm-b-$mi", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                                                        v.text("gm-bn-$mi", if to_name.is_empty() { gm.sender_name.clone() } else { "${gm.sender_name} → ${to_name}" }, st_muted)
+                                                        if !gm.content.trim().is_empty() {
+                                                            draw_markdown_message(s, "gm-${gm.id}", gm.content, mut v, pal)
+                                                        }
+                                                        for ti in 0..gm.tasks.len() {
+                                                            let tk = gm.tasks[ti]
+                                                            v.row("gm-tk-$mi-$ti", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 8.0, style: st_card }) { mut v =>
+                                                                if !tk.session_id.is_empty() {
+                                                                    v.on_click(Msg.OpenBotTask { session_id: tk.session_id.clone() })
+                                                                }
+                                                                v.col("gm-tkl-$mi-$ti", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                                                                    v.text("gm-tkt-$mi-$ti", tk.title, st_text)
+                                                                    if !tk.bot_id.is_empty() {
+                                                                        let b_nm = if s.eng.bots.find_bot(tk.bot_id) is .Some(bt) { bt.name.clone() } else { tk.bot_id.clone() }
+                                                                        v.text("gm-tks-$mi-$ti", "Assigned to ${b_nm}", st_muted)
+                                                                    }
+                                                                }
+                                                                chip_btn(mut v, "gm-tkb-$mi-$ti", tk.status, "", tk.status == "running", pal, Msg.OpenBotTask { session_id: tk.session_id.clone() })
+                                                            }
+                                                        }
+                                                        if gm.approval is .Some(apr) {
+                                                            let st_apr = v.style(ui.Style {
+                                                                bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.warn, 0.10)),
+                                                                border: .Some(forge_ade_blood.core.theme.rgbaf(pal.warn, 0.36)),
+                                                                border_w: 1.0,
+                                                                radius: 10.0,
+                                                                pad: ui.Insets.all(12.0),
+                                                            })
+                                                            v.col("gm-apr-$mi", ui.Box { w: .Fill, gap: 6.0, style: st_apr }) { mut v =>
+                                                                v.row("gm-aprh-$mi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                                                    v.text("gm-aprt-$mi", apr.title, st_hdr)
+                                                                    if apr.resolved {
+                                                                        v.text("gm-aprd-$mi", apr.decision, st_muted)
+                                                                    } else {
+                                                                        v.text("gm-aprd-$mi", "Awaiting approval", v.style(ui.Style { color: .Some(c_warn), font: s.kit_theme().font(11.0, .SemiBold) }))
+                                                                    }
+                                                                }
+                                                                if !apr.summary.is_empty() {
+                                                                    v.text("gm-aprs-$mi", apr.summary, st_muted)
+                                                                }
+                                                                if !apr.resolved {
+                                                                    v.row("gm-apra-$mi", ui.Box { w: .Fill, justify: .End, gap: 6.0 }) { mut v =>
+                                                                        chip_btn(mut v, "gm-apr-sk-$mi", "Skip", "", false, pal, Msg.ApproveGroupAction { group_id: g.id.clone(), msg_id: gm.id.clone(), approve: false })
+                                                                        primary_btn(mut v, "gm-apr-ok-$mi", "Approve & Run", "", pal, Msg.ApproveGroupAction { group_id: g.id.clone(), msg_id: gm.id.clone(), approve: true })
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -296,7 +349,10 @@ pub fn draw_bots_surface(
                                             v.key(ui.KeyIn.Enter, ui.Mods {}, Msg.SendBotPrompt)
                                             forge_ade_blood.ui.kit.inline_field(mut v, "grp-in", "Message ${g.name} (@mention a bot)...", s.bot_msg_draft, 34.0, (4.0, 4.0), s.kit_theme().font(13.5, .Regular), false, s.kit_theme(), { move val => Msg.SetBotMsgDraft { value: val } })
                                             v.row("grp-cb", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
-                                                v.text("grp-pol", "Routing: ${g.who_answers}", st_muted)
+                                                v.row("grp-pols", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                                    chip_btn(mut v, "grp-pol-w", "Routing: ${g.who_answers}", "", false, pal, Msg.CycleGroupPolicy { group_id: g.id.clone(), field: "who_answers" })
+                                                    chip_btn(mut v, "grp-pol-a", "Before Act: ${g.before_act}", "", g.before_act == "ask", pal, Msg.CycleGroupPolicy { group_id: g.id.clone(), field: "before_act" })
+                                                }
                                                 v.row("grp-send", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center, style: st_send }) { mut v =>
                                                     if bot_has_draft { v.on_click(Msg.SendBotPrompt) }
                                                     let _ = draw_tabler_icon(s, mut v, "grp-si", "ArrowUp", if bot_has_draft { "i" } else { "m" }, forge_ade_blood.core.theme.ICON_MD)
@@ -321,6 +377,8 @@ pub fn draw_bots_surface(
                                             v.text("bt-role", b.role, st_muted)
                                         }
                                         v.row("bt-r", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                                            chip_btn(mut v, "bt-cmp", "Compact", "", false, pal, Msg.CompactBotSession)
+                                            chip_btn(mut v, "bt-rst", "Reset", "", false, pal, Msg.ResetBotSession)
                                             // Fixed Simple | Detailed toggle (distinct target state — no self-flipping bug!)
                                             v.row("bt-seg", ui.Box { w: .Hug, gap: 2.0, style: st_seg }) { mut v =>
                                                 seg_tab(mut v, "bs-simp", "Simple", !s.bots_detailed, pal, Msg.SetBotsDetail { detailed: false })
