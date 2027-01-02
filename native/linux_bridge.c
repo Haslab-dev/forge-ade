@@ -7,9 +7,12 @@
  */
 #include <stdint.h>
 #include <stddef.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/types.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 static int32_t copy_str_out(const char *src, uint8_t *out_buf, size_t out_cap) {
@@ -138,13 +141,28 @@ int32_t forge_macos_pick_folder(const uint8_t *title_ptr, size_t title_len, uint
 }
 
 int32_t forge_macos_pick_file(const uint8_t *title_ptr, size_t title_len, const uint8_t *ext_ptr, size_t ext_len, uint8_t *out_buf, size_t out_cap) {
-    (void)ext_ptr; (void)ext_len;
     char esc[512];
     shell_escape_arg(title_ptr, title_len, esc, sizeof(esc));
-    char cmd[1024];
+    char flt[256];
+    flt[0] = '\0';
+    if (ext_ptr && ext_len > 0 && ext_len < 64) {
+        char ext_clean[80];
+        size_t o = 0;
+        for (size_t i = 0; i < ext_len && o + 1 < sizeof(ext_clean); i++) {
+            uint8_t c = ext_ptr[i];
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.') {
+                ext_clean[o++] = (char)c;
+            }
+        }
+        ext_clean[o] = '\0';
+        if (o > 0) {
+            snprintf(flt, sizeof(flt), "--file-filter='*.%s'", ext_clean[0] == '.' ? ext_clean + 1 : ext_clean);
+        }
+    }
+    char cmd[1280];
     snprintf(cmd, sizeof(cmd),
-             "zenity --file-selection --title=%s 2>/dev/null || kdialog --getopenfilename . --title %s 2>/dev/null",
-             esc, esc);
+             "zenity --file-selection --title=%s %s 2>/dev/null || kdialog --getopenfilename . --title %s 2>/dev/null",
+             esc, flt, esc);
     return run_dialog_cmd(cmd, out_buf, out_cap);
 }
 
@@ -160,9 +178,10 @@ int32_t forge_macos_save_panel(const uint8_t *title_ptr, size_t title_len, const
 }
 
 int32_t forge_macos_pick_files(const uint8_t *title_ptr, size_t title_len, uint8_t *out_buf, size_t out_cap) {
-    (void)title_ptr; (void)title_len;
-    char cmd[512];
-    snprintf(cmd, sizeof(cmd), "zenity --file-selection --multiple --separator='\\n' 2>/dev/null");
+    char esc[512];
+    shell_escape_arg(title_ptr, title_len, esc, sizeof(esc));
+    char cmd[1024];
+    snprintf(cmd, sizeof(cmd), "zenity --file-selection --multiple --separator='\\n' --title=%s 2>/dev/null", esc);
     return run_dialog_cmd(cmd, out_buf, out_cap);
 }
 
@@ -195,9 +214,88 @@ int32_t forge_editor_replace_all(const uint8_t *find_ptr, size_t find_len, const
     (void)find_ptr; (void)find_len; (void)repl_ptr; (void)repl_len;
     return 0;
 }
-int32_t forge_macos_audio_play(const uint8_t *ptr, size_t len, double volume) { (void)ptr; (void)len; (void)volume; return 0; }
-int32_t forge_macos_audio_toggle_pause(const uint8_t *ptr, size_t len, double volume) { (void)ptr; (void)len; (void)volume; return 0; }
-void forge_macos_audio_stop(void) {}
+static pid_t g_linux_audio_pid = 0;
+static int32_t g_linux_audio_paused = 0;
+static int32_t g_linux_audio_finished = 0;
+
+static void linux_audio_reap(void) {
+    if (g_linux_audio_pid > 0) {
+        int st = 0;
+        pid_t r = waitpid(g_linux_audio_pid, &st, WNOHANG);
+        if (r == g_linux_audio_pid || r < 0) {
+            g_linux_audio_pid = 0;
+            g_linux_audio_paused = 0;
+            g_linux_audio_finished = 1;
+        }
+    }
+}
+
+void forge_macos_audio_stop(void) {
+    if (g_linux_audio_pid > 0) {
+        kill(g_linux_audio_pid, SIGTERM);
+        int st = 0;
+        (void)waitpid(g_linux_audio_pid, &st, WNOHANG);
+        g_linux_audio_pid = 0;
+    }
+    g_linux_audio_paused = 0;
+    g_linux_audio_finished = 0;
+}
+
+int32_t forge_macos_audio_play(const uint8_t *ptr, size_t len, double volume) {
+    if (!ptr || len == 0) return 0;
+    forge_macos_audio_stop();
+    char path[2048];
+    size_t n = len < sizeof(path) - 1 ? len : sizeof(path) - 1;
+    memcpy(path, ptr, n);
+    path[n] = '\0';
+    int vol_pct = (int)(volume * 100.0);
+    if (vol_pct < 0) vol_pct = 0;
+    if (vol_pct > 100) vol_pct = 100;
+    char vol_arg[32];
+    snprintf(vol_arg, sizeof(vol_arg), "--volume=%d", vol_pct);
+    pid_t pid = fork();
+    if (pid == 0) {
+        execlp("mpv", "mpv", "--no-video", "--really-quiet", vol_arg, path, (char *)NULL);
+        execlp("ffplay", "ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", path, (char *)NULL);
+        execlp("paplay", "paplay", path, (char *)NULL);
+        _exit(127);
+    }
+    if (pid > 0) {
+        g_linux_audio_pid = pid;
+        g_linux_audio_paused = 0;
+        g_linux_audio_finished = 0;
+        return 1;
+    }
+    return 0;
+}
+
+int32_t forge_macos_audio_toggle_pause(const uint8_t *ptr, size_t len, double volume) {
+    linux_audio_reap();
+    if (g_linux_audio_pid <= 0) {
+        return forge_macos_audio_play(ptr, len, volume);
+    }
+    if (g_linux_audio_paused) {
+        kill(g_linux_audio_pid, SIGCONT);
+        g_linux_audio_paused = 0;
+        return 1;
+    }
+    kill(g_linux_audio_pid, SIGSTOP);
+    g_linux_audio_paused = 1;
+    return 0;
+}
+
 void forge_macos_audio_set_volume(double volume) { (void)volume; }
-int32_t forge_macos_audio_is_playing(void) { return 0; }
-int32_t forge_macos_audio_poll_finished(void) { return 0; }
+
+int32_t forge_macos_audio_is_playing(void) {
+    linux_audio_reap();
+    return (g_linux_audio_pid > 0 && !g_linux_audio_paused) ? 1 : 0;
+}
+
+int32_t forge_macos_audio_poll_finished(void) {
+    linux_audio_reap();
+    if (g_linux_audio_finished) {
+        g_linux_audio_finished = 0;
+        return 1;
+    }
+    return 0;
+}

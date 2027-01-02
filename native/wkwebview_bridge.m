@@ -364,13 +364,21 @@ static NSCursor *forge_cursor_for_kind(int32_t kind) {
     }
 }
 
+static IMP g_orig_cursor_update = NULL;
+static IMP g_orig_reset_cursor_rects = NULL;
+
 static void forge_cursor_update_imp(id self, SEL _cmd, NSEvent *event) {
-    (void)self; (void)_cmd; (void)event;
+    if (g_current_cursor == 0 && g_orig_cursor_update) {
+        ((void (*)(id, SEL, NSEvent *))g_orig_cursor_update)(self, _cmd, event);
+        return;
+    }
     [forge_cursor_for_kind(g_current_cursor) set];
 }
 
 static void forge_reset_cursor_rects_imp(id self, SEL _cmd) {
-    (void)_cmd;
+    if (g_orig_reset_cursor_rects) {
+        ((void (*)(id, SEL))g_orig_reset_cursor_rects)(self, _cmd);
+    }
     NSView *view = (NSView *)self;
     if (g_current_cursor != 0) {
         [view addCursorRect:view.bounds cursor:forge_cursor_for_kind(g_current_cursor)];
@@ -381,8 +389,8 @@ static void forge_ensure_cursor_hook(NSView *cv) {
     if (!cv || g_cursor_hooked) return;
     g_cursor_hooked = 1;
     Class cls = [cv class];
-    class_replaceMethod(cls, @selector(cursorUpdate:), (IMP)forge_cursor_update_imp, "v@:@");
-    class_replaceMethod(cls, @selector(resetCursorRects), (IMP)forge_reset_cursor_rects_imp, "v@:");
+    g_orig_cursor_update = class_replaceMethod(cls, @selector(cursorUpdate:), (IMP)forge_cursor_update_imp, "v@:@");
+    g_orig_reset_cursor_rects = class_replaceMethod(cls, @selector(resetCursorRects), (IMP)forge_reset_cursor_rects_imp, "v@:");
     NSTrackingAreaOptions opts = NSTrackingCursorUpdate | NSTrackingActiveAlways | NSTrackingInVisibleRect;
     NSTrackingArea *area = [[NSTrackingArea alloc] initWithRect:cv.bounds options:opts owner:cv userInfo:nil];
     [cv addTrackingArea:area];

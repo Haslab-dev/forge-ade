@@ -533,10 +533,26 @@ pub fn draw_editor_surface(
                             }
                         }
                     } else if s.editor_raw_mode {
-                        // Native macOS `NSScrollView` + `NSTextView` mounts cleanly over this frame (Option A):
-                        // 120Hz momentum horizontal & vertical scroll, lossless editing, undo/redo, and caret Ln/Col.
-                        v.col("ed-raw", ui.Box { w: .Fill, h: .Fill, style: st_scroll }) { mut v =>
-                            v.text("ed-raw-hint", "Native Editor Active", st_muted)
+                        // macOS mounts 120Hz native `NSTextView`; Linux & Windows render a real editable Blood multi-line code editor.
+                        if s.host_is_macos {
+                            v.col("ed-raw", ui.Box { w: .Fill, h: .Fill, style: st_scroll }) { mut v =>
+                                v.text("ed-raw-hint", "Native Editor Active", st_muted)
+                            }
+                        } else {
+                            let ed_h = if v.height() > 200.0 { v.height() - 140.0 } else { 420.0 }
+                            v.col("ed-raw-xplat", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(8.0) }) { mut v =>
+                                forge_ade_blood.ui.kit.field_input(
+                                    mut v,
+                                    "ed-xplat-in",
+                                    "Edit file contents...",
+                                    s.editor_draft,
+                                    ed_h,
+                                    s.kit_theme().font_code(forge_ade_blood.core.theme.EDITOR_CODE_FONT_SIZE, .Regular),
+                                    true,
+                                    s.kit_theme(),
+                                    { move val => Msg.SetEditorDraft { value: val } },
+                                )
+                            }
                         }
                     } else {
                         // UNLIMITED-LINE One Dark Pro Syntax-Highlighted Code View (smooth scroll + zero per-frame line cloning)

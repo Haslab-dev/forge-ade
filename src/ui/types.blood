@@ -1669,6 +1669,7 @@ pub struct AppState {
     editor_show_diagnostics: bool = false
     rename_symbol_old: str = ""
     rename_symbol_new: str = ""
+    host_is_macos: bool = true
 }
 
 pub fn AppState.new(move eng: forge_ade_blood.core.engine.ForgeEngine) -> AppState {

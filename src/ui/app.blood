@@ -8564,6 +8564,7 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
     let eng = forge_ade_blood.core.engine.ForgeEngine.new(data_dir, cfg.workspace_root)
     eng.bootstrap()
     let app_state = AppState.new(move eng)
+    app_state.host_is_macos = forge_ade_blood.core.platform.current_os() == .MacOS
     app_state.msg_feedback = load_msg_feedback(app_state.eng.data_dir)
     app_state.queued_prompts = load_steer_queues(app_state.eng.data_dir)
     app_state.custom_keybindings = load_keybindings(app_state.eng.data_dir)
