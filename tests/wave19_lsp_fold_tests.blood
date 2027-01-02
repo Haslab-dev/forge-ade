@@ -1,0 +1,41 @@
+namespace forge_ade_blood.tests.wave19_lsp_fold
+
+test "compiler diagnostic parser handles Blood and Go/Clang/Ruff formats" {
+    let blood_out = "[check] rejected type_mismatch: expected i64 (foo) at src/app.blood:42:10\n[check] rejected warning: unused var at src/app.blood:12:3\n[check] rejected err at src/other.blood:5:1"
+    let bd = forge_ade_blood.core.lsp.parse_compiler_diagnostics(blood_out, "src/app.blood", "blood")
+    assert bd.len() == 2
+    assert bd[0].line == 41 && bd[0].character == 9 && bd[0].severity == .Error
+    assert bd[1].line == 11 && bd[1].character == 2 && bd[1].severity == .Warning
+
+    let go_out = "pkg/main.go:8:14: undefined: missingSym\npkg/main.go:19:2: warning: shadowed variable"
+    let gd = forge_ade_blood.core.lsp.parse_compiler_diagnostics(go_out, "pkg/main.go", "go vet")
+    assert gd.len() == 2
+    assert gd[0].line == 7 && gd[0].character == 13 && gd[0].severity == .Error
+    assert gd[1].line == 18 && gd[1].severity == .Warning
+}
+
+test "identifier_at_cursor and find_symbol_definition locate workspace symbols" {
+    let src = "pub fn compute_score(x: i64) -> i64 {\n    let total = helper_fn(x)\n    total\n}\n"
+    assert forge_ade_blood.core.lsp.identifier_at_cursor(src, 0, 10) == "compute_score"
+    assert forge_ade_blood.core.lsp.identifier_at_cursor(src, 1, 18) == "helper_fn"
+    assert forge_ade_blood.core.lsp.identifier_at_cursor(src, 0, 1) == "pub"
+
+    provide { std.sys.Host } {
+        let td = std.r#test.TempDir.with_prefix("forge-lsp19")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let dir = td.path()
+        std.sys.write_text(std.path.join(dir, "math.blood"), "pub fn helper_fn(v: i64) -> i64 {\n    v + 1\n}\n")?
+        let ws = forge_ade_blood.core.workspace.WorkspaceState.new(dir)
+        ws.refresh()
+        let found = forge_ade_blood.core.lsp.find_symbol_definition(ws.files, "helper_fn")
+        assert found == .Some(("math.blood", 1u64))
+    }
+}
+
+test "compute_fold_ranges finds multiline blocks while ignoring string and comment braces" {
+    let code = "fn demo() {\n    let s = \"not { a } block\"\n    // comment {\n    if true {\n        work()\n    }\n}\n"
+    let ranges = forge_ade_blood.core.editor_scope.compute_fold_ranges(code)
+    assert ranges.len() == 2
+    assert ranges[0] == (3u64, 5u64)
+    assert ranges[1] == (0u64, 6u64)
+}

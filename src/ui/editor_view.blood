@@ -571,11 +571,51 @@ pub fn draw_editor_surface(
                                     v.text("ed-et", "Empty file — switch to Edit mode or open another file from the explorer.", st_muted)
                                 }
                             } else if !s.editor_hl_lines.is_empty() {
-                                for i in 0..s.editor_hl_lines.len() {
+                                let fold_ranges = forge_ade_blood.core.editor_scope.compute_fold_ranges(s.editor_draft)
+                                let st_fold_pill = v.style(ui.Style {
+                                    bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.accent, 0.16)),
+                                    border: .Some(forge_ade_blood.core.theme.rgbaf(pal.accent, 0.35)),
+                                    border_w: 1.0,
+                                    radius: 4.0,
+                                    pad: ui.Insets.xy(6.0, 0.5),
+                                })
+                                let st_err_dot = v.style(ui.Style { bg: .Some(c_del), radius: 999.0 })
+                                let st_wrn_dot = v.style(ui.Style { bg: .Some(c_warn), radius: 999.0 })
+                                let i: u64 = 0
+                                while i < s.editor_hl_lines.len() {
                                     let is_cur = i == s.editor_cursor_line
-                                    v.row("ed-row-$i", ui.Box { w: .Fill, gap: 16.0, align: .Center, style: if is_cur { st_cur_row } else { ui.StyleId.none() } }) { mut v =>
-                                        v.on_click(Msg.EditorJumpLine { line: i })
-                                        v.row("ed-g-$i", ui.Box { w: .Fixed { pt: 46.0 }, justify: .End }) { mut v =>
+                                    let fold_end: u64 = 0
+                                    for (fs, fe) in fold_ranges {
+                                        if fs == i { fold_end = fe; break }
+                                    }
+                                    let is_folded = false
+                                    if fold_end > i {
+                                        for fl in s.editor_folded_lines {
+                                            if fl == i { is_folded = true; break }
+                                        }
+                                    }
+                                    let diag_lvl: u8 = 0u8
+                                    for dg in s.editor_lsp_diagnostics {
+                                        if dg.line == i {
+                                            if dg.severity == .Error { diag_lvl = 2u8; break }
+                                            else if diag_lvl < 1u8 { diag_lvl = 1u8 }
+                                        }
+                                    }
+                                    let cur_ln_i = i
+                                    v.row("ed-row-$i", ui.Box { w: .Fill, gap: 10.0, align: .Center, style: if is_cur { st_cur_row } else { ui.StyleId.none() } }) { mut v =>
+                                        v.on_click(Msg.EditorJumpLine { line: cur_ln_i })
+                                        v.row("ed-g-$i", ui.Box { w: .Fixed { pt: 60.0 }, gap: 4.0, justify: .End, align: .Center }) { mut v =>
+                                            if diag_lvl == 2u8 {
+                                                v.rect("ed-dg-$i", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: st_err_dot })
+                                            } else if diag_lvl == 1u8 {
+                                                v.rect("ed-dg-$i", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: st_wrn_dot })
+                                            }
+                                            if fold_end > i {
+                                                v.row("ed-fl-$i", ui.Box { w: .Fixed { pt: 12.0 }, justify: .Center }) { mut v =>
+                                                    v.on_click(Msg.EditorToggleFold { line: cur_ln_i })
+                                                    v.text("ed-flt-$i", if is_folded { "▸" } else { "▾" }, st_lnum)
+                                                }
+                                            }
                                             v.text("ed-gn-$i", "${i + 1}", if is_cur { st_lnum_act } else { st_lnum })
                                         }
                                         if s.editor_hscroll_cols > 0 {
@@ -584,6 +624,18 @@ pub fn draw_editor_surface(
                                         } else {
                                             draw_cached_syntax_line("ed-c-$i", s.editor_hl_lines[i], is_dark, forge_ade_blood.core.theme.EDITOR_CODE_FONT_SIZE, mut v)
                                         }
+                                        if is_folded && fold_end > i {
+                                            let hidden_n = fold_end - i
+                                            v.row("ed-fp-$i", ui.Box { w: .Hug, style: st_fold_pill }) { mut v =>
+                                                v.on_click(Msg.EditorToggleFold { line: cur_ln_i })
+                                                v.text("ed-fpt-$i", "··· ${hidden_n} lines", st_run)
+                                            }
+                                        }
+                                    }
+                                    if is_folded && fold_end > i {
+                                        i = fold_end + 1
+                                    } else {
+                                        i += 1
                                     }
                                 }
                             } else {
@@ -770,6 +822,34 @@ pub fn draw_editor_surface(
                 }
             }
 
+            if s.editor_show_diagnostics {
+                v.rect("ed-dg-sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
+                let st_dgp = v.style(ui.Style { bg: .Some(c_sidebar), pad: ui.Insets.xy(12.0, 6.0) })
+                v.col("ed-diag-panel", ui.Box { w: .Fill, h: .Fixed { pt: 120.0 }, gap: 4.0, style: st_dgp }) { mut v =>
+                    v.row("ed-dg-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("ed-dg-t", "PROBLEMS & DIAGNOSTICS (${s.editor_lsp_diagnostics.len()})", st_text)
+                        v.row("ed-dg-a", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                            chip_btn(mut v, "ed-dg-run", "Re-check", "", false, pal, Msg.EditorRunDiagnostics)
+                            hdr_tabler_btn(s, mut v, "ed-dg-x", "X", false, pal, Msg.EditorToggleDiagnosticsPanel)
+                        }
+                    }
+                    v.scroll("ed-dg-list", ui.Box { w: .Fill, h: .Fill, gap: 2.0, style: st_scroll }) { mut v =>
+                        if s.editor_lsp_diagnostics.is_empty() {
+                            v.text("ed-dg-ok", "No diagnostics reported for ${workspace_leaf(s.editor_path)}.", st_ok)
+                        } else {
+                            for di in 0..s.editor_lsp_diagnostics.len() {
+                                let dg = s.editor_lsp_diagnostics[di]
+                                let st_dr = v.style(ui.Style { hover_bg: .Some(pal.c_hover()), radius: 5.0, pad: ui.Insets.xy(6.0, 3.0) })
+                                v.row("ed-dg-r-$di", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 8.0, style: st_dr }) { mut v =>
+                                    v.on_click(Msg.EditorJumpLine { line: dg.line })
+                                    v.text("ed-dg-m-$di", "Ln ${dg.line + 1}:${dg.character + 1} · ${dg.message}", if dg.severity == .Error { st_del } else { st_warn })
+                                    v.text("ed-dg-s-$di", dg.source, st_muted)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             // Live 24px Editor Status Footer (`theme.go:75` / `editor_view.go:renderStatusBar` 1:1 with Go ForgeADE)
             v.rect("ed-ft-sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
             let br = if s.eng.git_status.branch.is_empty() { "main" } else { s.eng.git_status.branch.clone() }
@@ -804,7 +884,10 @@ pub fn draw_editor_surface(
                             } else {
                                 "LSP:${lsp_srv}"
                             }
-                            v.text("ef-lsp", lsp_lbl, if err_c > 0 { st_warn } else { st_muted })
+                            v.row("ef-lsp-btn", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                                v.on_click(Msg.EditorRunDiagnostics)
+                                v.text("ef-lsp", lsp_lbl, if err_c > 0 { st_warn } else { st_muted })
+                            }
                         }
                     }
                 }

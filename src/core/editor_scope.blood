@@ -246,6 +246,40 @@ pub fn replace_all_in_file_opts(
     (out, total)
 }
 
+/// Compute foldable 0-indexed `(start_line, end_line)` brace ranges spanning at least 2 lines.
+pub fn compute_fold_ranges(content: str) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let stack: Vec<u64> = []
+    let ln: u64 = 0
+    for line in content.lines() {
+        let in_str = false
+        let esc = false
+        for i in 0..line.len() {
+            let b = line.byte(i)
+            if in_str {
+                if esc { esc = false }
+                else if b == '\\' { esc = true }
+                else if b == '"' { in_str = false }
+                continue
+            }
+            if b == '"' { in_str = true; continue }
+            if b == '/' && i + 1 < line.len() && line.byte(i + 1) == '/' { break }
+            if b == '{' {
+                stack.push(ln)
+            } else if b == '}' && !stack.is_empty() {
+                let top_i = stack.len() - 1
+                let start_ln = stack[top_i]
+                let _ = try stack.pop()
+                if ln >= start_ln + 2 {
+                    out.push((start_ln, ln))
+                }
+            }
+        }
+        ln += 1
+    }
+    out
+}
+
 /// Replace all exact occurrences of `query` with `replacement`.
 pub fn replace_all_in_file(content: str, query: str, replacement: str) -> str {
     if query.is_empty() {

@@ -145,3 +145,173 @@ pub fn parse_locations(json_body: str) -> Vec<LspLocation> {
     }
     out
 }
+
+priv fn parse_u64_digits(s: str) -> Option<u64> {
+    let tr = s.trim()
+    if tr.is_empty() { return .None }
+    let acc: u64 = 0
+    for i in 0..tr.len() {
+        let b = tr.byte(i)
+        if b < '0' || b > '9' { return .None }
+        acc = acc * 10 + (b - '0').to_u64()
+    }
+    .Some(acc)
+}
+
+/// Parse compiler/linter/LSP CLI output lines (`path:line:col: msg` or Blood `at path:line:col`)
+/// filtered to `target_rel_path`.
+pub fn parse_compiler_diagnostics(raw_output: str, target_rel_path: str, source: str) -> Vec<LspDiagnostic> {
+    let out: Vec<LspDiagnostic> = []
+    let tgt = target_rel_path.trim()
+    if tgt.is_empty() { return out }
+    for ln in raw_output.lines() {
+        let tr = ln.trim()
+        if tr.is_empty() { continue }
+        // Format A (Blood): `[check] rejected <kind>: <msg> ... at <path>:<line>:<col>`
+        if tr.contains(" at ${tgt}:") {
+            let at_pos = tr.find(" at ${tgt}:") catch { _ => tr.len() }
+            if at_pos < tr.len() {
+                let after = tr[(at_pos + 4 + tgt.len() + 1)..tr.len()].clone()
+                let sp = after.split(" ")
+                let loc_s = if !sp.is_empty() { sp[0].clone() } else { after }
+                let lc = loc_s.split(":")
+                let line1 = if !lc.is_empty() { parse_u64_digits(lc[0]) ?? 1 } else { 1 }
+                let col1 = if lc.len() > 1 { parse_u64_digits(lc[1]) ?? 1 } else { 1 }
+                let msg = tr[0..at_pos].trim()
+                let sev = if forge_ade_blood.rakit.permission.to_lower_ascii(msg).contains("warning") { DiagnosticSeverity.Warning } else { DiagnosticSeverity.Error }
+                out.push(LspDiagnostic {
+                    line: if line1 > 0 { line1 - 1 } else { 0 },
+                    character: if col1 > 0 { col1 - 1 } else { 0 },
+                    severity: sev,
+                    message: msg,
+                    source: source.clone(),
+                })
+                continue
+            }
+        }
+        // Format B (Go / Clang / Ruff / TSC): `<path>:<line>:<col>: <message>`
+        let prefix = "${tgt}:"
+        let p_idx = tr.find(prefix) catch { _ => tr.len() }
+        if p_idx < tr.len() && (p_idx == 0 || tr.byte(p_idx - 1) == '/' || tr.byte(p_idx - 1) == ' ') {
+            let rest = tr[(p_idx + prefix.len())..tr.len()].clone()
+            let parts = rest.split(":")
+            if parts.len() >= 3 {
+                if parse_u64_digits(parts[0]) is .Some(line1) {
+                    let col1 = parse_u64_digits(parts[1]) ?? 1
+                    let msg_parts = ""
+                    for pi in 2..parts.len() {
+                        if pi > 2 { msg_parts.push(":") }
+                        msg_parts.push(parts[pi].clone())
+                    }
+                    let msg = msg_parts.trim()
+                    if !msg.is_empty() {
+                        let low = forge_ade_blood.rakit.permission.to_lower_ascii(msg)
+                        let sev = if low.contains("warning") { DiagnosticSeverity.Warning } else if low.contains("note") { DiagnosticSeverity.Info } else { DiagnosticSeverity.Error }
+                        out.push(LspDiagnostic {
+                            line: if line1 > 0 { line1 - 1 } else { 0 },
+                            character: if col1 > 0 { col1 - 1 } else { 0 },
+                            severity: sev,
+                            message: msg,
+                            source: source.clone(),
+                        })
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Run real local language diagnostics for `rel_path` in `workspace_root` (zero fake errors).
+pub fn probe_file_diagnostics(workspace_root: str, rel_path: str) -> Vec<LspDiagnostic> needs { std.sys.Process } {
+    let low = forge_ade_blood.rakit.permission.to_lower_ascii(rel_path.trim())
+    if workspace_root.trim().is_empty() || low.is_empty() || workspace_root.starts_with("ssh://") {
+        return []
+    }
+    let bin = ""
+    let args: Vec<str> = []
+    let src_lbl = ""
+    if low.ends_with(".blood") {
+        bin = "blood"
+        args = ["check", "--all-errors"]
+        src_lbl = "blood"
+    } else if low.ends_with(".go") {
+        bin = "go"
+        args = ["vet", "./..."]
+        src_lbl = "go vet"
+    } else if low.ends_with(".py") {
+        bin = "ruff"
+        args = ["check", "--output-format=concise", rel_path.clone()]
+        src_lbl = "ruff"
+    } else if low.ends_with(".c") || low.ends_with(".m") {
+        bin = "clang"
+        args = ["-fsyntax-only", rel_path.clone()]
+        src_lbl = "clang"
+    } else {
+        return []
+    }
+    let cmd = std.sys.command(bin)
+    for a in args { cmd.args.push(a.clone()) }
+    cmd.cwd = workspace_root.clone()
+    let out = std.sys.Process.run_status(cmd) catch { _ => return [] }
+    let combined = "${out.stdout}\n${out.stderr}"
+    parse_compiler_diagnostics(combined, rel_path, src_lbl)
+}
+
+priv fn is_ident_byte(b: u8) -> bool {
+    b == '_' || (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+/// Extract the identifier at `(line_0idx, col_1idx)` (falling back to the primary identifier on the line).
+pub fn identifier_at_cursor(content: str, line_0idx: u64, col_1idx: u64) -> str {
+    let cur_l: u64 = 0
+    for ln in content.lines() {
+        if cur_l == line_0idx {
+            if ln.is_empty() { return "" }
+            let c0 = if col_1idx > 0 { col_1idx - 1 } else { 0 }
+            let pos = if c0 < ln.len() { c0 } else { ln.len() - 1 }
+            if !is_ident_byte(ln.byte(pos)) {
+                // Scan forward for first non-keyword identifier on this line
+                let i: u64 = 0
+                while i < ln.len() {
+                    if is_ident_byte(ln.byte(i)) {
+                        let e = i
+                        while e < ln.len() && is_ident_byte(ln.byte(e)) { e += 1 }
+                        let tok = ln[i..e].clone()
+                        if tok != "pub" && tok != "priv" && tok != "fn" && tok != "func" && tok != "let" && tok != "mut" && tok != "struct" && tok != "enum" && tok != "def" && tok != "class" {
+                            return tok
+                        }
+                        i = e
+                    } else {
+                        i += 1
+                    }
+                }
+                return ""
+            }
+            let s = pos
+            while s > 0 && is_ident_byte(ln.byte(s - 1)) { s -= 1 }
+            let e = pos
+            while e < ln.len() && is_ident_byte(ln.byte(e)) { e += 1 }
+            return ln[s..e].clone()
+        }
+        cur_l += 1
+    }
+    ""
+}
+
+/// Find the defining `(relative_path, line_1idx)` of `symbol` across indexed workspace files.
+pub fn find_symbol_definition(files: [forge_ade_blood.core.workspace.WorkspaceFile], symbol: str) -> Option<(str, u64)> needs { std.sys.Fs } {
+    let sym = symbol.trim()
+    if sym.is_empty() { return .None }
+    for f in files {
+        if f.is_dir { continue }
+        let body = std.sys.Fs.read_text(f.full_path) catch { _ => continue }
+        let clipped = if body.len() > 160000 { body[0..160000].clone() } else { body }
+        for s_item in forge_ade_blood.core.workspace.extract_symbols(f.relative_path, clipped) {
+            if s_item.name == sym || s_item.name.ends_with(".${sym}") {
+                return .Some((f.relative_path.clone(), s_item.line))
+            }
+        }
+    }
+    .None
+}

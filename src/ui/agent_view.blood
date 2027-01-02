@@ -2965,6 +2965,9 @@ pub fn draw_project_context_menu(
         } else if kind == "editor-pane" {
             context_menu_item(s, mut v, "ctx-ai", "AI Edit in Place", "Sparkles", "⌘I", false, pal, Msg.ToggleInlineAi)
             context_menu_item(s, mut v, "ctx-find", "Find & Replace", "Search", "⌘F", false, pal, Msg.EditorToggleFindBar)
+            context_menu_item(s, mut v, "ctx-def", "Go to Definition", "ArrowRight", "⌘D", false, pal, Msg.EditorGotoDefinition)
+            context_menu_item(s, mut v, "ctx-rsym", "Rename Symbol...", "Pencil", "⇧⌘L", false, pal, Msg.OpenRenameSymbol)
+            context_menu_item(s, mut v, "ctx-diag", "Run Diagnostics (LSP)", "CircleCheck", "", false, pal, Msg.EditorRunDiagnostics)
             v.rect("ctx-sep-1", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
             context_menu_item(s, mut v, "ctx-cpp", "Copy File Path", "Copy", "", false, pal, Msg.CopyText { text: s.editor_path.clone() })
             context_menu_item(s, mut v, "ctx-cpc", "Copy File Contents", "FileText", "", false, pal, Msg.CopyText { text: s.editor_draft.clone() })

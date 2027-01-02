@@ -1528,6 +1528,66 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .AutoDeleteSecret { key } => s.pending = .AutoDeleteSecret { key },
+        .EditorRunDiagnostics => {
+            s.editor_show_diagnostics = true
+            s.pending = .EditorRunDiagnostics
+        }
+        .EditorToggleDiagnosticsPanel => s.editor_show_diagnostics = !s.editor_show_diagnostics,
+        .EditorGotoDefinition => {
+            s.context_menu_kind = ""
+            let sym = forge_ade_blood.core.lsp.identifier_at_cursor(s.editor_draft, s.editor_cursor_line, s.editor_cursor_col)
+            if sym.is_empty() {
+                s.toast_message = "Place cursor on a symbol first"
+                s.toast_tone = .Info
+            } else {
+                s.pending = .EditorGotoDefinition { symbol: sym }
+            }
+        }
+        .OpenRenameSymbol => {
+            s.context_menu_kind = ""
+            let sym = forge_ade_blood.core.lsp.identifier_at_cursor(s.editor_draft, s.editor_cursor_line, s.editor_cursor_col)
+            if sym.is_empty() {
+                s.toast_message = "Place cursor on a symbol first"
+                s.toast_tone = .Info
+            } else {
+                s.rename_symbol_old = sym.clone()
+                s.rename_symbol_new = sym
+                s.active_modal = .RenameSymbol
+                cmds.focus(ui.key("rs-in"))
+            }
+        }
+        .SetRenameSymbolDraft { value } => s.rename_symbol_new = value,
+        .ConfirmRenameSymbol => {
+            let old_s = s.rename_symbol_old.trim()
+            let new_s = s.rename_symbol_new.trim()
+            if !old_s.is_empty() && !new_s.is_empty() && old_s != new_s {
+                let (next_txt, cnt) = forge_ade_blood.core.editor_scope.replace_all_in_file_opts(
+                    s.editor_draft,
+                    old_s,
+                    new_s,
+                    true,
+                    true,
+                    false,
+                )
+                s.editor_draft = next_txt
+                s.editor_dirty = s.editor_draft != s.editor_disk_baseline
+                s.native_editor_loaded_path = ""
+                s.native_editor_spans_sig = ""
+                recompute_editor_hl(mut s)
+                s.toast_message = "Renamed `${old_s}` → `${new_s}` (${cnt} occurrence(s))"
+                s.toast_tone = .Success
+                s.active_modal = .None
+            }
+        }
+        .EditorToggleFold { line } => {
+            let found = false
+            let next_f: Vec<u64> = []
+            for fl in s.editor_folded_lines {
+                if fl == line { found = true } else { next_f.push(fl) }
+            }
+            if !found { next_f.push(line) }
+            s.editor_folded_lines = next_f
+        }
         .SshForgetHostKey => s.pending = .SshForgetHostKey,
         .StudioExportAssetHtml { index } => s.pending = .StudioExportAssetHtml { index },
         .SaveStudioSettings => {
@@ -7340,6 +7400,39 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                 s.auto_secret_keys = forge_ade_blood.core.integrations.list_automation_secret_keys(s.eng.data_dir)
                 s.toast_message = "Deleted secret ${key}"
                 s.toast_tone = .Info
+            }
+        }
+        .EditorRunDiagnostics => {
+            if !s.editor_path.is_empty() {
+                s.editor_lsp_diagnostics = forge_ade_blood.core.lsp.probe_file_diagnostics(s.eng.workspace_root, s.editor_path)
+                s.toast_message = "Diagnostics: ${s.editor_lsp_diagnostics.len()} item(s)"
+                s.toast_tone = if s.editor_lsp_diagnostics.is_empty() { .Success } else { .Warning }
+            }
+        }
+        .EditorGotoDefinition { symbol } => {
+            match forge_ade_blood.core.lsp.find_symbol_definition(s.eng.workspace.files, symbol.clone()) {
+                .Some((rel_p, ln1)) => {
+                    let target_l0 = if ln1 > 0 { ln1 - 1 } else { 0 }
+                    if rel_p != s.editor_path {
+                        let body = s.eng.workspace.read_file(rel_p.clone()) catch { _ => "" }
+                        if !body.is_empty() {
+                            s.editor_path = rel_p.clone()
+                            s.editor_draft = body.clone()
+                            s.editor_disk_baseline = body
+                            s.editor_dirty = false
+                            s.editor_folded_lines = []
+                            add_open_editor_tab(mut s.editor_open_tabs, rel_p.clone())
+                            recompute_editor_hl(mut s)
+                        }
+                    }
+                    s.editor_cursor_line = target_l0
+                    s.toast_message = "Definition `${symbol}` → ${rel_p}:${ln1}"
+                    s.toast_tone = .Info
+                }
+                .None => {
+                    s.toast_message = "No definition found for `${symbol}`"
+                    s.toast_tone = .Warning
+                }
             }
         }
         .StudioExportPaintPpm => {

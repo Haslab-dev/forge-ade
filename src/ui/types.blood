@@ -219,6 +219,7 @@ pub enum ActiveModal {
     RemoteBridge
     StudioNewArtifact
     StudioExport
+    RenameSymbol
 }
 
 /// Continuous mouse-drawn stroke segment on Studio Paint canvas.
@@ -384,6 +385,8 @@ pub enum PendingAction {
     AutoLoadSecrets
     AutoSaveSecret { key: str, value: str }
     AutoDeleteSecret { key: str }
+    EditorRunDiagnostics
+    EditorGotoDefinition { symbol: str }
     SshTestProfile
     SshDisconnectWs
     SshRefreshRemoteFiles
@@ -883,6 +886,13 @@ pub enum Msg {
     AutoSetSecretValDraft { value: str }
     AutoSaveSecret
     AutoDeleteSecret { key: str }
+    EditorRunDiagnostics
+    EditorToggleDiagnosticsPanel
+    EditorGotoDefinition
+    OpenRenameSymbol
+    SetRenameSymbolDraft { value: str }
+    ConfirmRenameSymbol
+    EditorToggleFold { line: u64 }
     PaintPointerDown { x: f32, y: f32 }
     PaintPointerMove { x: f32, y: f32 }
     PaintPointerUp
@@ -1647,6 +1657,10 @@ pub struct AppState {
     auto_secret_keys: Vec<str> = []
     auto_secret_key_draft: str = ""
     auto_secret_val_draft: str = ""
+    editor_folded_lines: Vec<u64> = []
+    editor_show_diagnostics: bool = false
+    rename_symbol_old: str = ""
+    rename_symbol_new: str = ""
 }
 
 pub fn AppState.new(move eng: forge_ade_blood.core.engine.ForgeEngine) -> AppState {

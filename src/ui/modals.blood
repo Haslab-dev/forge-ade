@@ -1245,6 +1245,21 @@ pub fn draw_active_modal(
                     }
                 }
             }
+            .RenameSymbol => {
+                let mw = forge_ade_blood.ui.kit.responsive_modal_w(440.0, v.width())
+                v.col("m-rensym", ui.Box { w: .Fixed { pt: mw }, h: .Hug, gap: 10.0, style: st_card }) { mut v =>
+                    v.row("rs-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("rs-t", "Rename Symbol", st_h)
+                        forge_ade_blood.ui.kit.icon_button(s.tabler_atlas, mut v, "rs-x", .X, .Ghost, .Sm, false, kt_m, Msg.CloseOverlays)
+                    }
+                    v.text("rs-sub", "Rename whole-word occurrences of `${s.rename_symbol_old}` in ${workspace_leaf(s.editor_path)}", st_mu)
+                    forge_ade_blood.ui.kit.field_input(mut v, "rs-in", "New identifier name...", s.rename_symbol_new, 32.0, kt_m.font_mono(12.5, .Regular), false, kt_m, { move val => Msg.SetRenameSymbolDraft { value: val } })
+                    v.row("rs-acts", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
+                        chip_btn(mut v, "rs-c", "Cancel", "", false, pal, Msg.CloseOverlays)
+                        primary_btn_state(mut v, "rs-ok", "Rename All", "", !s.rename_symbol_new.trim().is_empty() && s.rename_symbol_new.trim() != s.rename_symbol_old, pal, Msg.ConfirmRenameSymbol)
+                    }
+                }
+            }
         }
         }
     }

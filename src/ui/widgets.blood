@@ -938,6 +938,7 @@ priv fn wrap_inline_spans(
 }
 
 priv fn draw_rich_inline_text(
+    s: AppState,
     kt: forge_ade_blood.ui.kit.KitTheme,
     key: str,
     raw: str,
@@ -958,6 +959,10 @@ priv fn draw_rich_inline_text(
     let st_strike = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.placeholder)), font: kt.font_chat(body_pt) })
     let st_strike_line = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.placeholder)) })
     let f_plain = kt.font_chat(body_pt)
+    let f_bold = kt.font_chat_weight(body_pt, .SemiBold)
+    let f_italic = kt.font_chat_italic(body_pt)
+    let f_bold_italic = kt.font_chat_bold_italic(body_pt)
+    let f_link = kt.font_chat_weight(body_pt, .Medium)
     let f_code = kt.font_chat_mono(code_pt, body_pt, .Regular)
     let st_code = v.style(ui.Style {
         color: .Some(forge_ade_blood.core.theme.rgb(pal.text)),
@@ -977,20 +982,50 @@ priv fn draw_rich_inline_text(
         v.text(key, forge_ade_blood.ui.markdown.strip_inline_plain(raw), st_plain)
         return
     }
-    let avail = v.width()
-    let max_px: f32 = if avail > 540.0 {
-        let lane_est = avail - 440.0
-        if lane_est < 320.0 { 320.0 } else if lane_est > 780.0 { 780.0 } else { lane_est }
+    let win_w = v.width()
+    let max_px: f32 = if s.mode == .Studio && s.studio_tab == .Canvas {
+        let cw = if s.studio_chat_width_px >= 260.0 { s.studio_chat_width_px } else { forge_ade_blood.core.theme.STUDIO_CHAT_V2 }
+        let inner = cw - 52.0
+        if inner < 200.0 { 200.0 } else { inner }
     } else {
-        480.0
+        let used: f32 = 54.0 + 72.0
+        if s.mode == .Bots {
+            if !s.bots_left_sidebar_hidden { used += 240.0 }
+            if s.bots_inspector_open { used += 300.0 }
+        } else {
+            if s.show_sidebar {
+                used += if s.sidebar_width_px >= 200.0 { s.sidebar_width_px } else { 256.0 }
+            }
+            if s.show_right_drawer && s.drawer_pinned {
+                used += if s.drawer_width_px >= 280.0 { s.drawer_width_px } else { 344.0 }
+            }
+        }
+        let rem = win_w - used
+        let pane_w = if s.mode == .Agent && s.split_layout_mode >= 2u8 {
+            rem / 2.0 - 24.0
+        } else {
+            rem
+        }
+        // Leave a 24px safety margin so individual text runs never sub-wrap inside a row.
+        let safe = pane_w - 24.0
+        if safe < 240.0 { 240.0 } else if safe > 730.0 { 730.0 } else { safe }
     }
-    // Measure real pixel widths via v.measure_text so proportional Geist + Geist Mono pills wrap accurately!
+    // Measure real pixel widths with the EXACT weight/face for each span kind so proportional Geist + Geist Mono pills wrap accurately!
     let wrapped: Vec<Vec<forge_ade_blood.ui.markdown.InlineSpan>> = []
     let cur_row: Vec<forge_ade_blood.ui.markdown.InlineSpan> = []
     let cur_px: f32 = 0.0
     for sp in spans {
+        let sp_font = match sp.kind {
+            .Bold => f_bold,
+            .Italic => f_italic,
+            .BoldItalic => f_bold_italic,
+            .Code => f_code,
+            .Link => f_link,
+            _ => f_plain,
+        }
         if sp.kind is .Code || sp.kind is .Link {
-            let sw = v.measure_text(sp.text, if sp.kind is .Code { f_code } else { f_plain }) + (if sp.kind is .Code { 8.0 } else { 14.0 })
+            let extra: f32 = if sp.kind is .Code { 8.0 } else { 18.0 }
+            let sw = v.measure_text(sp.text, sp_font) + extra
             if cur_px > 0.0 && cur_px + sw > max_px {
                 wrapped.push(cur_row.clone())
                 cur_row.clear()
@@ -1001,9 +1036,9 @@ priv fn draw_rich_inline_text(
             continue
         }
         let words = sp.text.split(" ")
+        let sp_w = v.measure_text(" ", sp_font)
         for wi in 0..words.len() {
-            if wi > 0 {
-                let sp_w = v.measure_text(" ", f_plain)
+            if wi > 0 && cur_px > 0.0 {
                 if cur_px + sp_w <= max_px {
                     if !cur_row.is_empty() && cur_row[cur_row.len() - 1].kind == sp.kind && cur_row[cur_row.len() - 1].url == sp.url {
                         cur_row[cur_row.len() - 1].text.push(" ")
@@ -1018,7 +1053,7 @@ priv fn draw_rich_inline_text(
                 }
             }
             if !words[wi].is_empty() {
-                let ww = v.measure_text(words[wi], f_plain)
+                let ww = v.measure_text(words[wi], sp_font)
                 let glue = is_leading_punct_tok(words[wi]) && !cur_row.is_empty()
                 if !glue && cur_px > 0.0 && cur_px + ww > max_px {
                     wrapped.push(cur_row.clone())
@@ -1152,7 +1187,7 @@ pub fn draw_markdown_message(
                         v.row("md-tr-$msg_id-$ri", ui.Box { w: .Fill, gap: 10.0, align: .Start, style: if is_hdr { st_tbl_hdr } else { st_tbl_row } }) { mut v =>
                             for ci in 0..cells.len() {
                                 v.col("md-tcol-$msg_id-$ri-$ci", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
-                                    draw_rich_inline_text(kt, "md-tc-$msg_id-$ri-$ci", cells[ci], mut v, pal)
+                                    draw_rich_inline_text(s, kt, "md-tc-$msg_id-$ri-$ci", cells[ci], mut v, pal)
                                 }
                             }
                         }
@@ -1205,7 +1240,7 @@ pub fn draw_markdown_message(
                 }
             }
             .Paragraph { text } => {
-                draw_rich_inline_text(kt, "md-$msg_id-$bi", text, mut v, pal)
+                draw_rich_inline_text(s, kt, "md-$msg_id-$bi", text, mut v, pal)
                 if !text.contains("](file://") {
                     draw_clickable_file_pills(s, "md-p-$msg_id-$bi", text, mut v, pal)
                 }
@@ -1214,7 +1249,7 @@ pub fn draw_markdown_message(
                 let st_qbar = v.style(ui.Style { bg: .Some(c_accent), radius: 2.0 })
                 v.row("md-$msg_id-$bi", ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
                     v.rect("md-qb-$msg_id-$bi", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fill, style: st_qbar })
-                    draw_rich_inline_text(kt, "md-qt-$msg_id-$bi", text, mut v, pal)
+                    draw_rich_inline_text(s, kt, "md-qt-$msg_id-$bi", text, mut v, pal)
                 }
             }
             .TableRow { cells } => {
@@ -1238,7 +1273,7 @@ pub fn draw_markdown_message(
                             let _ = forge_ade_blood.ui.kit.icon(s.tabler_atlas, mut v, "md-tki-$msg_id-$bi", .Check, .Inverse, 10.0)
                         }
                     }
-                    draw_rich_inline_text(kt, "md-tkt-$msg_id-$bi", text, mut v, pal)
+                    draw_rich_inline_text(s, kt, "md-tkt-$msg_id-$bi", text, mut v, pal)
                 }
             }
             .IndentedBullet { depth, text } => {
@@ -1247,7 +1282,7 @@ pub fn draw_markdown_message(
                     v.row("md-bg-$msg_id-$bi", ui.Box { w: .Fixed { pt: 12.0 }, justify: .Center }) { mut v =>
                         v.text("md-b-$msg_id-$bi", "◦", st_num)
                     }
-                    draw_rich_inline_text(kt, "md-t-$msg_id-$bi", text, mut v, pal)
+                    draw_rich_inline_text(s, kt, "md-t-$msg_id-$bi", text, mut v, pal)
                 }
             }
             .Bullet { text } => {
@@ -1256,7 +1291,7 @@ pub fn draw_markdown_message(
                         v.row("md-bg-$msg_id-$bi", ui.Box { w: .Fixed { pt: 12.0 }, justify: .Center }) { mut v =>
                             v.text("md-b-$msg_id-$bi", "•", st_num)
                         }
-                        draw_rich_inline_text(kt, "md-t-$msg_id-$bi", text, mut v, pal)
+                        draw_rich_inline_text(s, kt, "md-t-$msg_id-$bi", text, mut v, pal)
                     }
                     if !text.contains("](file://") {
                         draw_clickable_file_pills(s, "md-bf-$msg_id-$bi", text, mut v, pal)
@@ -1269,7 +1304,7 @@ pub fn draw_markdown_message(
                         v.row("md-ng-$msg_id-$bi", ui.Box { w: .Fixed { pt: 22.0 }, justify: .End }) { mut v =>
                             v.text("md-n-$msg_id-$bi", prefix, st_num)
                         }
-                        draw_rich_inline_text(kt, "md-t-$msg_id-$bi", text, mut v, pal)
+                        draw_rich_inline_text(s, kt, "md-t-$msg_id-$bi", text, mut v, pal)
                     }
                     if !text.contains("](file://") {
                         draw_clickable_file_pills(s, "md-nf-$msg_id-$bi", text, mut v, pal)
