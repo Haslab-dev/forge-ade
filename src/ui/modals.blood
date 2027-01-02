@@ -1204,6 +1204,47 @@ pub fn draw_active_modal(
             .RemoteBridge => {
                 draw_remote_bridge_modal(s, mut v, pal)
             }
+            .StudioNewArtifact => {
+                let mw = forge_ade_blood.ui.kit.responsive_modal_w(460.0, v.width())
+                v.col("m-stunew", ui.Box { w: .Fixed { pt: mw }, h: .Hug, gap: 12.0, style: st_card }) { mut v =>
+                    v.row("stn-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("stn-t", "New Studio Artifact", st_h)
+                        forge_ade_blood.ui.kit.icon_button(s.tabler_atlas, mut v, "stn-x", .X, .Ghost, .Sm, false, kt_m, Msg.CloseOverlays)
+                    }
+                    forge_ade_blood.ui.kit.field_input(mut v, "stn-title", "Artifact title (e.g. Q1 Pitch Deck)", s.studio_new_title_draft, 32.0, kt_m.font(12.5, .Regular), false, kt_m, { move val => Msg.StudioSetNewTitleDraft { value: val } })
+                    v.row("stn-kinds", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                        chip_btn(mut v, "stn-k-html", "HTML Art", "", s.studio_new_kind_draft == "html_art", pal, Msg.StudioSetNewKindDraft { kind: "html_art" })
+                        chip_btn(mut v, "stn-k-sld", "Slides", "", s.studio_new_kind_draft == "slides", pal, Msg.StudioSetNewKindDraft { kind: "slides" })
+                        chip_btn(mut v, "stn-k-mot", "Motion", "", s.studio_new_kind_draft == "motion", pal, Msg.StudioSetNewKindDraft { kind: "motion" })
+                        chip_btn(mut v, "stn-k-3d", "3D", "", s.studio_new_kind_draft == "3d", pal, Msg.StudioSetNewKindDraft { kind: "3d" })
+                    }
+                    v.row("stn-acts", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
+                        chip_btn(mut v, "stn-c", "Cancel", "", false, pal, Msg.CloseOverlays)
+                        primary_btn_state(mut v, "stn-ok", "Create Bundle", "", !s.studio_new_title_draft.trim().is_empty(), pal, Msg.StudioCreateArtifact)
+                    }
+                }
+            }
+            .StudioExport => {
+                let mw = forge_ade_blood.ui.kit.responsive_modal_w(460.0, v.width())
+                let sel_name = if s.studio_selected_idx < s.eng.studio.assets.len() { s.eng.studio.assets[s.studio_selected_idx].name.clone() } else { "Artifact" }
+                let sel_path = if s.studio_selected_idx < s.eng.studio.assets.len() { s.eng.studio.assets[s.studio_selected_idx].path.clone() } else { "" }
+                v.col("m-stuexp", ui.Box { w: .Fixed { pt: mw }, h: .Hug, gap: 10.0, style: st_card }) { mut v =>
+                    v.row("ste-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("ste-t", "Export · ${sel_name}", st_h)
+                        forge_ade_blood.ui.kit.icon_button(s.tabler_atlas, mut v, "ste-x", .X, .Ghost, .Sm, false, kt_m, Msg.CloseOverlays)
+                    }
+                    v.text("ste-p", sel_path, st_mu)
+                    v.col("ste-opts", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                        primary_btn(mut v, "ste-html", "Export Standalone HTML…", "", pal, Msg.StudioExportAssetHtml { index: s.studio_selected_idx })
+                        chip_btn(mut v, "ste-repo", "Copy into Workspace (.forge/studio/)", "", false, pal, Msg.StudioExportToRepo)
+                        chip_btn(mut v, "ste-brd", "Attach as Kanban Board Task", "", false, pal, Msg.StudioAttachToBoard)
+                        chip_btn(mut v, "ste-ext", "Open in External Browser", "", false, pal, Msg.OpenStudioExternal { path: sel_path.clone() })
+                    }
+                    v.row("ste-f", ui.Box { w: .Fill, justify: .End }) { mut v =>
+                        chip_btn(mut v, "ste-done", "Done", "", false, pal, Msg.CloseOverlays)
+                    }
+                }
+            }
         }
         }
     }

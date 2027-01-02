@@ -362,11 +362,140 @@ priv fn stars_path(data_dir: str) -> str {
     std.path.join(data_dir, "studio_vault_stars.json")
 }
 
-/// Toggle starred flag on a Vault artifact and persist atomically.
+priv fn slugify_title(raw: str) -> str {
+    let low = forge_ade_blood.rakit.permission.to_lower_ascii(raw.trim())
+    let out = ""
+    let last_dash = true
+    for i in 0..low.len() {
+        let b = low.byte(i)
+        if (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') {
+            out.push(low[i..(i + 1)].clone())
+            last_dash = false
+        } else if !last_dash {
+            out.push("-")
+            last_dash = true
+        }
+    }
+    if out.ends_with("-") && out.len() > 1 { out = out[0..(out.len() - 1)].clone() }
+    if out.is_empty() { "artifact" } else { out }
+}
+
+/// Update `artifact.json` metadata fields while preserving existing bundle keys.
+priv fn write_artifact_manifest_update(
+    bundle_dir: str,
+    title: str,
+    kind: str,
+    tags: [str],
+    starred: bool,
+    active_version: u64,
+    aspect_ratio: str,
+    fps: u64,
+    duration_sec: f32,
+    slide_count: u64,
+) needs { std.sys.Fs } {
+    if bundle_dir.is_empty() { return }
+    let mpath = std.path.join(bundle_dir, "artifact.json")
+    let id_val = "art_${slugify_title(title)}"
+    let slug_val = slugify_title(title)
+    if std.sys.Fs.exists(mpath) ?? false {
+        let raw = std.sys.Fs.read_text(mpath) catch { _ => "" }
+        if raw.trim().starts_with("{") {
+            let cur = std.json.Cursor.new(raw.trim())
+            id_val = cur.str_or("id", id_val.clone()) catch { _ => id_val.clone() }
+            slug_val = cur.str_or("slug", slug_val.clone()) catch { _ => slug_val.clone() }
+        }
+    }
+    let tags_json = "["
+    for i in 0..tags.len() {
+        if i > 0 { tags_json.push(",") }
+        tags_json.push(std.json.encode<str>(tags[i]))
+    }
+    tags_json.push("]")
+    let st_s = if starred { "true" } else { "false" }
+    let out = "{\n  \"id\": ${std.json.encode<str>(id_val)},\n  \"title\": ${std.json.encode<str>(title)},\n  \"slug\": ${std.json.encode<str>(slug_val)},\n  \"kind\": ${std.json.encode<str>(normalize_studio_kind(kind))},\n  \"tags\": ${tags_json},\n  \"starred\": ${st_s},\n  \"active_version\": ${active_version},\n  \"aspect_ratio\": ${std.json.encode<str>(aspect_ratio)},\n  \"fps\": ${fps},\n  \"duration_sec\": ${duration_sec},\n  \"slide_count\": ${slide_count}\n}\n"
+    let _ = forge_ade_blood.core.fsutil.write_text_atomic(mpath, out)
+}
+
+/// Toggle starred flag on a Vault artifact and persist atomically to both
+/// `studio_vault_stars.json` and the bundle's `artifact.json` (Go parity).
 pub fn StudioManager.toggle_star_asset(mut sm: StudioManager, index: u64) needs { std.sys.Fs } {
     if index >= sm.assets.len() { return }
     sm.assets[index].starred = !sm.assets[index].starred
+    let a = sm.assets[index].clone()
+    if !a.bundle_dir.is_empty() {
+        write_artifact_manifest_update(a.bundle_dir, a.name, a.kind, a.tags.view_of(), a.starred, a.version, a.aspect_ratio, a.fps, a.duration_sec, a.slide_count)
+    }
     sm.save_vault_stars()
+}
+
+/// Rename a Vault artifact title and persist inside `artifact.json`.
+pub fn StudioManager.rename_asset(mut sm: StudioManager, index: u64, new_title: str) -> bool needs { std.sys.Fs } {
+    let clean = new_title.trim()
+    if index >= sm.assets.len() || clean.is_empty() { return false }
+    sm.assets[index].name = clean.clone()
+    let a = sm.assets[index].clone()
+    if !a.bundle_dir.is_empty() {
+        write_artifact_manifest_update(a.bundle_dir, a.name, a.kind, a.tags.view_of(), a.starred, a.version, a.aspect_ratio, a.fps, a.duration_sec, a.slide_count)
+    }
+    true
+}
+
+/// Replace comma-separated tags on a Vault artifact and persist inside `artifact.json`.
+pub fn StudioManager.set_asset_tags(mut sm: StudioManager, index: u64, csv_tags: str) -> bool needs { std.sys.Fs } {
+    if index >= sm.assets.len() { return false }
+    let next: Vec<str> = []
+    for raw_t in csv_tags.split(",") {
+        let tr = raw_t.trim()
+        if !tr.is_empty() {
+            let dup = false
+            for ex in next { if ex == tr { dup = true; break } }
+            if !dup { next.push(tr) }
+        }
+    }
+    sm.assets[index].tags = next
+    let a = sm.assets[index].clone()
+    if !a.bundle_dir.is_empty() {
+        write_artifact_manifest_update(a.bundle_dir, a.name, a.kind, a.tags.view_of(), a.starred, a.version, a.aspect_ratio, a.fps, a.duration_sec, a.slide_count)
+    }
+    true
+}
+
+/// List version numbers (`versions/v1`, `versions/v2`, ...) available inside a Studio bundle.
+pub fn list_asset_versions(bundle_dir: str) -> Vec<u64> needs { std.sys.Fs } {
+    let out: Vec<u64> = []
+    if bundle_dir.is_empty() { return out }
+    let vdir = std.path.join(bundle_dir, "versions")
+    if !(std.sys.Fs.exists(vdir) ?? false) { return out }
+    let entries = std.sys.Fs.list(vdir) catch { _ => return out }
+    for e in entries {
+        if e.name.starts_with("v") && e.name.len() > 1 {
+            let num_s = e.name[1..e.name.len()].clone()
+            let acc: u64 = 0
+            let ok = true
+            for i in 0..num_s.len() {
+                let b = num_s.byte(i)
+                if b >= '0' && b <= '9' { acc = acc * 10 + (b - '0').to_u64() } else { ok = false; break }
+            }
+            if ok && acc > 0 { out.push(acc) }
+        }
+    }
+    out.sort()
+    out
+}
+
+/// Restore `versions/v<ver>/index.html` into `current/index.html` and update `active_version`.
+pub fn StudioManager.restore_asset_version(mut sm: StudioManager, index: u64, ver: u64) -> bool needs { std.sys.Fs } {
+    if index >= sm.assets.len() || ver == 0 { return false }
+    let a = sm.assets[index].clone()
+    if a.bundle_dir.is_empty() { return false }
+    let src = std.path.join(a.bundle_dir, "versions/v${ver}/index.html")
+    let dst = std.path.join(a.bundle_dir, "current/index.html")
+    if !(std.sys.Fs.exists(src) ?? false) { return false }
+    let html = std.sys.Fs.read_text(src) catch { _ => return false }
+    let _ = forge_ade_blood.core.fsutil.write_text_atomic(dst, html)
+    sm.assets[index].version = ver
+    write_artifact_manifest_update(a.bundle_dir, a.name, a.kind, a.tags.view_of(), a.starred, ver, a.aspect_ratio, a.fps, a.duration_sec, a.slide_count)
+    true
 }
 
 pub fn StudioManager.save_vault_stars(sm: StudioManager) needs { std.sys.Fs } {

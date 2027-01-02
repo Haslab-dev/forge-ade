@@ -217,6 +217,8 @@ pub enum ActiveModal {
     TerminalURLs
     ThemePicker
     RemoteBridge
+    StudioNewArtifact
+    StudioExport
 }
 
 /// Continuous mouse-drawn stroke segment on Studio Paint canvas.
@@ -370,6 +372,12 @@ pub enum PendingAction {
     PickSshKeyFile
     StudioExportPaintSvg
     StudioExportPaintPpm
+    StudioRenameAsset { index: u64, title: str }
+    StudioSetTags { index: u64, csv_tags: str }
+    StudioRestoreVersion { index: u64, ver: u64 }
+    StudioCreateArtifact { title: str, kind: str }
+    StudioExportToRepo { index: u64 }
+    GitApplyLine { old_ln: u64, new_ln: u64, raw_code: str, is_add: bool, reverse: bool }
     SshTestProfile
     SshDisconnectWs
     SshRefreshRemoteFiles
@@ -843,6 +851,18 @@ pub enum Msg {
     PaintUndo
     PaintRedo
     PaintToggleChecker
+    StudioSetRenameDraft { value: str }
+    StudioRenameAsset
+    StudioSetTagsDraft { value: str }
+    StudioSaveTags
+    StudioRestoreVersion { ver: u64 }
+    StudioSetNewTitleDraft { value: str }
+    StudioSetNewKindDraft { kind: str }
+    StudioCreateArtifact
+    StudioExportToRepo
+    StudioAttachToBoard
+    SetBotModelBound { bot_id: str, provider_id: str, model_id: str }
+    GitApplyLine { old_ln: u64, new_ln: u64, raw_code: str, is_add: bool, reverse: bool }
     PaintPointerDown { x: f32, y: f32 }
     PaintPointerMove { x: f32, y: f32 }
     PaintPointerUp
@@ -1585,6 +1605,12 @@ pub struct AppState {
     browser_url_draft: str = "http://127.0.0.1:3000"
     remote_status: forge_ade_blood.core.remote.RemoteBridgeStatus = forge_ade_blood.core.remote.RemoteBridgeStatus {}
     workspace_decks: Vec<str> = []
+    studio_rename_draft: str = ""
+    studio_tags_draft: str = ""
+    studio_versions: Vec<u64> = []
+    studio_new_title_draft: str = ""
+    studio_new_kind_draft: str = "html_art"
+    bot_isolation: forge_ade_blood.core.bot_isolation.BotIsolationState = forge_ade_blood.core.bot_isolation.BotIsolationState.new()
 }
 
 pub fn AppState.new(move eng: forge_ade_blood.core.engine.ForgeEngine) -> AppState {

@@ -1,0 +1,52 @@
+namespace forge_ade_blood.tests.wave13_parity
+
+test "git word diff spans stay UTF-8 safe and isolate changed tokens" {
+    let (p, om, nm, s) = forge_ade_blood.core.git.compute_word_diff_spans("let count = 10;", "let count = 42;")
+    assert p == "let count = "
+    assert om == "10"
+    assert nm == "42"
+    assert s == ";"
+
+    let (p2, om2, nm2, s2) = forge_ade_blood.core.git.compute_word_diff_spans("hello world", "hello world")
+    assert p2 == "hello world" && om2.is_empty() && nm2.is_empty() && s2.is_empty()
+}
+
+test "single-line patch builder emits valid unidiff-zero patches" {
+    let pa = forge_ade_blood.core.git.build_single_line_patch("src/main.blood", 12, 13, "let x = 1", true)
+    assert pa.contains("--- a/src/main.blood\n+++ b/src/main.blood\n@@ -12,0 +13,1 @@\n+let x = 1\n")
+
+    let pd = forge_ade_blood.core.git.build_single_line_patch("src/main.blood", 8, 7, "let old = 0", false)
+    assert pd.contains("@@ -8,1 +7,0 @@\n-let old = 0\n")
+}
+
+test "studio artifact star sync, rename, tags, and version restore update artifact.json" {
+    provide { std.sys.Host } {
+        let td = std.r#test.TempDir.with_prefix("forge-stu13")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let dir = td.path()
+        let p = forge_ade_blood.core.studio.save_bundle_html(dir, "demo-deck", "slides", "<h1>v1</h1>")
+        assert std.sys.Fs.exists(p) ?? false
+        let bdir = std.path.join(dir, "studio/artifacts/art_demo-deck")
+        let v2_dir = std.path.join(bdir, "versions/v2")
+        std.sys.Fs.make_dir_all(v2_dir)?
+        std.sys.write_text(std.path.join(v2_dir, "index.html"), "<h1>v2</h1>")?
+
+        let sm = forge_ade_blood.core.studio.StudioManager.new(dir)
+        sm.load()
+        assert sm.assets.len() == 1
+        sm.toggle_star_asset(0)
+        assert sm.assets[0].starred
+        let m1 = std.sys.Fs.read_text(std.path.join(bdir, "artifact.json"))?
+        assert m1.contains("\"starred\": true")
+
+        assert sm.rename_asset(0, "Pitch Deck Q1")
+        assert sm.set_asset_tags(0, "pitch, q1, pitch")
+        assert sm.assets[0].tags.len() == 2
+
+        let vers = forge_ade_blood.core.studio.list_asset_versions(bdir)
+        assert vers.len() == 2 && vers[0] == 1 && vers[1] == 2
+        assert sm.restore_asset_version(0, 2)
+        let cur = std.sys.Fs.read_text(p)?
+        assert cur == "<h1>v2</h1>"
+    }
+}

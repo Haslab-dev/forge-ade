@@ -683,6 +683,50 @@ pub fn GitEngine.apply_patch_text(_g: GitEngine, repo_path: str, patch_text: str
     msg
 }
 
+/// Compute intraline word/char diff spans `(common_prefix, old_mid, new_mid, common_suffix)`.
+/// Safe for single-line UTF-8 pairs; never splits mid-codepoint if inputs share ASCII boundaries.
+pub fn compute_word_diff_spans(old_line: str, new_line: str) -> (str, str, str, str) {
+    let min_l = if old_line.len() < new_line.len() { old_line.len() } else { new_line.len() }
+    let pre: u64 = 0
+    while pre < min_l && old_line.byte(pre) == new_line.byte(pre) {
+        pre += 1
+    }
+    // Back off to avoid splitting a multi-byte UTF-8 sequence (continuation bytes 0x80..0xBF).
+    while pre > 0 && pre < old_line.len() && (old_line.byte(pre) & 0xC0u8) == 0x80u8 {
+        pre -= 1
+    }
+    let old_rem = old_line.len() - pre
+    let new_rem = new_line.len() - pre
+    let min_suf = if old_rem < new_rem { old_rem } else { new_rem }
+    let suf: u64 = 0
+    while suf < min_suf && old_line.byte(old_line.len() - 1 - suf) == new_line.byte(new_line.len() - 1 - suf) {
+        suf += 1
+    }
+    while suf > 0 && suf < old_line.len() && (old_line.byte(old_line.len() - suf) & 0xC0u8) == 0x80u8 {
+        suf -= 1
+    }
+    let prefix = old_line[0..pre].clone()
+    let old_mid = old_line[pre..(old_line.len() - suf)].clone()
+    let new_mid = new_line[pre..(new_line.len() - suf)].clone()
+    let suffix = old_line[(old_line.len() - suf)..old_line.len()].clone()
+    (prefix, old_mid, new_mid, suffix)
+}
+
+/// Build a valid `--unidiff-zero` patch targeting a single added (`+`) or deleted (`-`) line
+/// so users can stage/unstage individual lines without touching neighboring hunk lines.
+pub fn build_single_line_patch(file_path: str, old_ln: u64, new_ln: u64, raw_code: str, is_add: bool) -> str {
+    let fp = file_path.trim()
+    if fp.is_empty() { return "" }
+    let clean_ln = if raw_code.ends_with("\r") { raw_code[0..(raw_code.len() - 1)].clone() } else { raw_code.clone() }
+    if is_add {
+        let nl = if new_ln > 0 { new_ln } else { 1 }
+        "--- a/${fp}\n+++ b/${fp}\n@@ -${old_ln},0 +${nl},1 @@\n+${clean_ln}\n"
+    } else {
+        let ol = if old_ln > 0 { old_ln } else { 1 }
+        "--- a/${fp}\n+++ b/${fp}\n@@ -${ol},1 +${new_ln},0 @@\n-${clean_ln}\n"
+    }
+}
+
 pub fn GitEngine.recent_commits(_g: GitEngine, repo_path: str, limit: u64 = 20) -> Vec<GitCommit> needs { std.sys.Process } {
     let raw = run_git(repo_path, ["log", "-n", "$limit", "--format=%H%x1f%h%x1f%P%x1f%an%x1f%ad%x1f%s", "--date=short"]) catch {
         _ => return [],

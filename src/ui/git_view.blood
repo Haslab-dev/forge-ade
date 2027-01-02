@@ -278,7 +278,7 @@ pub fn draw_git_surface(
                                 let st_shdr = v.style(ui.Style { color: .Some(c_muted), font: kt_g.font(10.0, .Bold) })
                                 v.col("git-stashes", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
                                     v.text("git-st-h", "STASHES (${s.git_stashes.len()})", st_shdr)
-                                    let sshow = if s.git_stashes.len() < 4 { s.git_stashes.len() } else { 4 }
+                                    let sshow = s.git_stashes.len()
                                     for sti in 0..sshow {
                                         let raw_st = s.git_stashes[sti]
                                         let ref_name = "stash@{$sti}"
@@ -1165,23 +1165,73 @@ priv fn draw_git_patch_cards(
                 } else if ln.starts_with("+") {
                     let raw_c = if ln.len() > 1 { ln[1..ln.len()].clone() } else { " " }
                     let disp = if hcols > 0 { forge_ade_blood.core.syntax.slice_from_col(raw_c, hcols) } else { raw_c }
-                    v.row("gpa-$blk_id-$fi-$li", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: st_add_row }) { mut v =>
-                        v.rect("gpab-$blk_id-$fi-$li", ui.Box { w: .Fixed { pt: 2.5 }, h: .Fixed { pt: 17.0 }, style: st_bar_add })
-                        v.row("gpao-$blk_id-$fi-$li", ui.Box { w: .Fixed { pt: 32.0 }, justify: .End }) { mut v => v.text("gpaot-$blk_id-$fi-$li", "", st_lnum) }
-                        v.row("gpan-$blk_id-$fi-$li", ui.Box { w: .Fixed { pt: 32.0 }, justify: .End }) { mut v => v.text("gpant-$blk_id-$fi-$li", "${new_ln}", st_lnum_a) }
-                        v.text("gpap-$blk_id-$fi-$li", "+", st_lnum_a)
-                        v.text("gpac-$blk_id-$fi-$li", disp, st_code_a)
+                    let has_pair = li > 0 && lines[li - 1].starts_with("-")
+                    let st_word_hi = v.style(ui.Style { bg: .Some(ui.Color.over_srgb(c_canvas, c_add, 0.34)), radius: 2.0 })
+                    let st_word_tx = v.style(ui.Style { color: .Some(c_text), font: kt.font_mono(11.8, .SemiBold) })
+                    let cur_ol = old_ln
+                    let cur_nl = new_ln
+                    let rc_cp = raw_c.clone()
+                    v.row("gpa-$blk_id-$fi-$li", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_add_row }) { mut v =>
+                        v.row("gpal-$blk_id-$fi-$li", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                            v.rect("gpab-$blk_id-$fi-$li", ui.Box { w: .Fixed { pt: 2.5 }, h: .Fixed { pt: 17.0 }, style: st_bar_add })
+                            v.row("gpao-$blk_id-$fi-$li", ui.Box { w: .Fixed { pt: 32.0 }, justify: .End }) { mut v => v.text("gpaot-$blk_id-$fi-$li", "", st_lnum) }
+                            v.row("gpan-$blk_id-$fi-$li", ui.Box { w: .Fixed { pt: 32.0 }, justify: .End }) { mut v => v.text("gpant-$blk_id-$fi-$li", "${new_ln}", st_lnum_a) }
+                            v.text("gpap-$blk_id-$fi-$li", "+", st_lnum_a)
+                            if has_pair && hcols == 0 {
+                                let prev_raw = if lines[li - 1].len() > 1 { lines[li - 1][1..lines[li - 1].len()].clone() } else { "" }
+                                let (wp, _om, nm, ws) = forge_ade_blood.core.git.compute_word_diff_spans(prev_raw, raw_c)
+                                if !nm.is_empty() && nm.len() < raw_c.len() {
+                                    v.row("gpaw-$blk_id-$fi-$li", ui.Box { w: .Hug, gap: 0.0, align: .Center }) { mut v =>
+                                        if !wp.is_empty() { v.text("gpawp-$blk_id-$fi-$li", wp, st_code_a) }
+                                        v.row("gpawm-$blk_id-$fi-$li", ui.Box { w: .Hug, style: st_word_hi }) { mut v => v.text("gpawmt-$blk_id-$fi-$li", nm, st_word_tx) }
+                                        if !ws.is_empty() { v.text("gpaws-$blk_id-$fi-$li", ws, st_code_a) }
+                                    }
+                                } else {
+                                    v.text("gpac-$blk_id-$fi-$li", disp, st_code_a)
+                                }
+                            } else {
+                                v.text("gpac-$blk_id-$fi-$li", disp, st_code_a)
+                            }
+                        }
+                        if show_hunk_actions {
+                            chip_btn(mut v, "gpal-b-$blk_id-$fi-$li", if is_staged { "−ln" } else { "+ln" }, "", false, pal, Msg.GitApplyLine { old_ln: cur_ol, new_ln: cur_nl, raw_code: rc_cp, is_add: true, reverse: is_staged })
+                        }
                     }
                     new_ln += 1
                 } else if ln.starts_with("-") {
                     let raw_c = if ln.len() > 1 { ln[1..ln.len()].clone() } else { " " }
                     let disp = if hcols > 0 { forge_ade_blood.core.syntax.slice_from_col(raw_c, hcols) } else { raw_c }
-                    v.row("gpd-$blk_id-$fi-$li", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: st_del_row }) { mut v =>
-                        v.rect("gpdb-$blk_id-$fi-$li", ui.Box { w: .Fixed { pt: 2.5 }, h: .Fixed { pt: 17.0 }, style: st_bar_del })
-                        v.row("gpdo-$blk_id-$fi-$li", ui.Box { w: .Fixed { pt: 32.0 }, justify: .End }) { mut v => v.text("gpdot-$blk_id-$fi-$li", "${old_ln}", st_lnum_d) }
-                        v.row("gpdn-$blk_id-$fi-$li", ui.Box { w: .Fixed { pt: 32.0 }, justify: .End }) { mut v => v.text("gpdnt-$blk_id-$fi-$li", "", st_lnum) }
-                        v.text("gpdp-$blk_id-$fi-$li", "-", st_lnum_d)
-                        v.text("gpdc-$blk_id-$fi-$li", disp, st_code_d)
+                    let has_pair = li + 1 < lines.len() && lines[li + 1].starts_with("+")
+                    let st_word_hi = v.style(ui.Style { bg: .Some(ui.Color.over_srgb(c_canvas, c_del, 0.34)), radius: 2.0 })
+                    let st_word_tx = v.style(ui.Style { color: .Some(c_text), font: kt.font_mono(11.8, .SemiBold) })
+                    let cur_ol = old_ln
+                    let cur_nl = new_ln
+                    let rc_cp = raw_c.clone()
+                    v.row("gpd-$blk_id-$fi-$li", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_del_row }) { mut v =>
+                        v.row("gpdl-$blk_id-$fi-$li", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                            v.rect("gpdb-$blk_id-$fi-$li", ui.Box { w: .Fixed { pt: 2.5 }, h: .Fixed { pt: 17.0 }, style: st_bar_del })
+                            v.row("gpdo-$blk_id-$fi-$li", ui.Box { w: .Fixed { pt: 32.0 }, justify: .End }) { mut v => v.text("gpdot-$blk_id-$fi-$li", "${old_ln}", st_lnum_d) }
+                            v.row("gpdn-$blk_id-$fi-$li", ui.Box { w: .Fixed { pt: 32.0 }, justify: .End }) { mut v => v.text("gpdnt-$blk_id-$fi-$li", "", st_lnum) }
+                            v.text("gpdp-$blk_id-$fi-$li", "-", st_lnum_d)
+                            if has_pair && hcols == 0 {
+                                let next_raw = if lines[li + 1].len() > 1 { lines[li + 1][1..lines[li + 1].len()].clone() } else { "" }
+                                let (wp, om, _nm, ws) = forge_ade_blood.core.git.compute_word_diff_spans(raw_c, next_raw)
+                                if !om.is_empty() && om.len() < raw_c.len() {
+                                    v.row("gpdw-$blk_id-$fi-$li", ui.Box { w: .Hug, gap: 0.0, align: .Center }) { mut v =>
+                                        if !wp.is_empty() { v.text("gpdwp-$blk_id-$fi-$li", wp, st_code_d) }
+                                        v.row("gpdwm-$blk_id-$fi-$li", ui.Box { w: .Hug, style: st_word_hi }) { mut v => v.text("gpdwmt-$blk_id-$fi-$li", om, st_word_tx) }
+                                        if !ws.is_empty() { v.text("gpdws-$blk_id-$fi-$li", ws, st_code_d) }
+                                    }
+                                } else {
+                                    v.text("gpdc-$blk_id-$fi-$li", disp, st_code_d)
+                                }
+                            } else {
+                                v.text("gpdc-$blk_id-$fi-$li", disp, st_code_d)
+                            }
+                        }
+                        if show_hunk_actions {
+                            chip_btn(mut v, "gpdl-b-$blk_id-$fi-$li", if is_staged { "−ln" } else { "+ln" }, "", false, pal, Msg.GitApplyLine { old_ln: cur_ol, new_ln: cur_nl, raw_code: rc_cp, is_add: false, reverse: is_staged })
+                        }
                     }
                     old_ln += 1
                 } else {

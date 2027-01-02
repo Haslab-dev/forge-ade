@@ -164,8 +164,10 @@ pub fn draw_studio_surface(
                                 }
                                 chip_btn(mut v, "svf-$f", "$f ($cnt)", "", s.studio_vault_filter == f, pal, Msg.SetStudioVaultFilter { filter: f.clone() })
                             }
-                            chip_btn(mut v, "sv-sort", if s.studio_vault_sort == "name" { "Sort: Name" } else { "Sort: Newest" }, "", false, pal, Msg.SetStudioVaultSort { sort: if s.studio_vault_sort == "name" { "newest" } else { "name" } })
-                            primary_btn(mut v, "sv-new-art", "+ New", "", pal, Msg.SetStudioTab { tab: .Canvas })
+                            let sort_lbl = if s.studio_vault_sort == "name" { "Sort: Name" } else if s.studio_vault_sort == "versions" { "Sort: Versions" } else { "Sort: Newest" }
+                            let next_sort = if s.studio_vault_sort == "newest" { "name" } else if s.studio_vault_sort == "name" { "versions" } else { "newest" }
+                            chip_btn(mut v, "sv-sort", sort_lbl, "", false, pal, Msg.SetStudioVaultSort { sort: next_sort })
+                            primary_btn(mut v, "sv-new-art", "+ New", "", pal, Msg.OpenModal { modal: .StudioNewArtifact })
                         }
                         let st_sv_sc = v.style(ui.Style { clip_children: true, overscroll: .Stretch })
                         v.scroll("sv-grid", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: st_sv_sc }) { mut v =>
@@ -186,6 +188,10 @@ pub fn draw_studio_surface(
                             if s.studio_vault_sort == "name" {
                                 shown_idx.sort_by { ia, ib =>
                                     forge_ade_blood.rakit.permission.to_lower_ascii(s.eng.studio.assets[ia].name).cmp(forge_ade_blood.rakit.permission.to_lower_ascii(s.eng.studio.assets[ib].name))
+                                }
+                            } else if s.studio_vault_sort == "versions" {
+                                shown_idx.sort_by { ia, ib =>
+                                    s.eng.studio.assets[ib].version.cmp(s.eng.studio.assets[ia].version)
                                 }
                             }
                             if shown_idx.is_empty() {
@@ -267,9 +273,31 @@ pub fn draw_studio_surface(
                                 chip_btn(mut v, "svd-del", "Delete", "", false, pal, Msg.StudioDeleteAsset { index: s.studio_selected_idx })
                             }
                             chip_btn(mut v, "svd-ed", "Open Source in Editor", "", false, pal, Msg.SelectFile { rel_path: selected_asset_path.clone() })
-                            chip_btn(mut v, "svd-exp", "Export HTML…", "", false, pal, Msg.StudioExportAssetHtml { index: s.studio_selected_idx })
+                            chip_btn(mut v, "svd-exp", "Export…", "", false, pal, Msg.OpenModal { modal: .StudioExport })
                             chip_btn(mut v, "svd-ag", "Send to Agent Chat", "", false, pal, Msg.StudioSendToAgent)
                             chip_btn(mut v, "svd-ext", "Open in Browser", "", false, pal, Msg.OpenStudioExternal { path: selected_asset_path.clone() })
+                            v.col("svd-ren", ui.Box { w: .Fill, gap: 4.0, style: st_card }) { mut v =>
+                                v.text("svd-ren-l", "RENAME & TAGS", st_eyebrow)
+                                v.row("svd-ren-r", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
+                                    forge_ade_blood.ui.kit.field_input(mut v, "svd-ren-in", "Artifact title...", s.studio_rename_draft, 26.0, s.kit_theme().font(11.5, .Regular), false, s.kit_theme(), { move val => Msg.StudioSetRenameDraft { value: val } })
+                                    chip_btn(mut v, "svd-ren-b", "Save", "", !s.studio_rename_draft.trim().is_empty(), pal, Msg.StudioRenameAsset)
+                                }
+                                v.row("svd-tag-r", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
+                                    forge_ade_blood.ui.kit.field_input(mut v, "svd-tag-in", "tags, comma-separated", s.studio_tags_draft, 26.0, s.kit_theme().font(11.5, .Regular), false, s.kit_theme(), { move val => Msg.StudioSetTagsDraft { value: val } })
+                                    chip_btn(mut v, "svd-tag-b", "Tags", "", false, pal, Msg.StudioSaveTags)
+                                }
+                            }
+                            if !s.studio_versions.is_empty() {
+                                v.col("svd-vers", ui.Box { w: .Fill, gap: 4.0, style: st_card }) { mut v =>
+                                    v.text("svd-ver-l", "VERSIONS (${s.studio_versions.len()})", st_eyebrow)
+                                    v.row("svd-ver-r", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
+                                        for vi in 0..s.studio_versions.len() {
+                                            let vn = s.studio_versions[vi]
+                                            chip_btn(mut v, "svd-v-$vn", "v$vn", "", vn == selected_asset_ver, pal, Msg.StudioRestoreVersion { ver: vn })
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

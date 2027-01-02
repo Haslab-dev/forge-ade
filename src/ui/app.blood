@@ -1371,6 +1371,49 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             update_state(mut s, Msg.SendPrompt, mut cmds)
         }
         .GitApplyHunk { hunk_idx, reverse } => s.pending = .GitApplyHunk { hunk_idx, reverse },
+        .GitApplyLine { old_ln, new_ln, raw_code, is_add, reverse } => s.pending = .GitApplyLine { old_ln, new_ln, raw_code, is_add, reverse },
+        .StudioSetRenameDraft { value } => s.studio_rename_draft = value,
+        .StudioRenameAsset => {
+            if !s.studio_rename_draft.trim().is_empty() {
+                s.pending = .StudioRenameAsset { index: s.studio_selected_idx, title: s.studio_rename_draft.trim() }
+            }
+        }
+        .StudioSetTagsDraft { value } => s.studio_tags_draft = value,
+        .StudioSaveTags => s.pending = .StudioSetTags { index: s.studio_selected_idx, csv_tags: s.studio_tags_draft.clone() },
+        .StudioRestoreVersion { ver } => s.pending = .StudioRestoreVersion { index: s.studio_selected_idx, ver },
+        .StudioSetNewTitleDraft { value } => s.studio_new_title_draft = value,
+        .StudioSetNewKindDraft { kind } => s.studio_new_kind_draft = kind,
+        .StudioCreateArtifact => {
+            let t = s.studio_new_title_draft.trim()
+            if !t.is_empty() {
+                s.pending = .StudioCreateArtifact { title: t, kind: s.studio_new_kind_draft.clone() }
+                s.active_modal = .None
+            }
+        }
+        .StudioExportToRepo => {
+            s.pending = .StudioExportToRepo { index: s.studio_selected_idx }
+            s.active_modal = .None
+        }
+        .StudioAttachToBoard => {
+            if s.studio_selected_idx < s.eng.studio.assets.len() {
+                let a = s.eng.studio.assets[s.studio_selected_idx]
+                let _ = s.eng.board.add_task("Review Studio artifact: ${a.name} (${a.path})", "todo", "medium", s.eng.workspace_root)
+                s.toast_message = "Added board task for ${a.name}"
+                s.toast_tone = .Success
+                s.active_modal = .None
+            }
+        }
+        .SetBotModelBound { bot_id, provider_id, model_id } => {
+            let _ = s.bot_isolation.set_bot_model(bot_id.clone(), provider_id.clone(), model_id.clone())
+            for bi in 0..s.eng.bots.bots.len() {
+                if s.eng.bots.bots[bi].id == bot_id {
+                    s.eng.bots.bots[bi].provider = provider_id.clone()
+                    s.eng.bots.bots[bi].model = model_id.clone()
+                    break
+                }
+            }
+            s.pending = .SaveBots
+        }
         .SshForgetHostKey => s.pending = .SshForgetHostKey,
         .StudioExportAssetHtml { index } => s.pending = .StudioExportAssetHtml { index },
         .SaveStudioSettings => {
@@ -2377,6 +2420,10 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.selected_bot_task_id = ""
             if s.eng.bots.find_bot(bot_id) is .Some(b) {
                 s.bot_profile_edit_prompt = b.system_prompt.clone()
+                if !b.model.is_empty() {
+                    let _ = s.bot_isolation.set_bot_model(b.id, b.provider, b.model)
+                }
+                s.bot_isolation.mark_hydrated(b.id)
             }
             if bot_history_ready(s, bot_id) {
                 apply_cached_bot_history(mut s, bot_id)
@@ -5420,8 +5467,19 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
         .LoadStudioPreview { index } => {
             s.studio_preview_tris.clear()
             s.studio_source_text = ""
+            s.studio_versions = []
             if index < s.eng.studio.assets.len() {
                 let a = s.eng.studio.assets[index].clone()
+                s.studio_rename_draft = a.name.clone()
+                let tcsv = ""
+                for ti in 0..a.tags.len() {
+                    if ti > 0 { tcsv.push(", ") }
+                    tcsv.push(a.tags[ti].clone())
+                }
+                s.studio_tags_draft = tcsv
+                if !a.bundle_dir.is_empty() {
+                    s.studio_versions = forge_ade_blood.core.studio.list_asset_versions(a.bundle_dir)
+                }
                 if forge_ade_blood.core.studio.is_image_asset(a.kind, a.name) {
                     if forge_ade_blood.core.studio.decode_image_preview(a.path, 320) is .Some(img) {
                         s.studio_preview_w = img.w
@@ -6714,6 +6772,75 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                 }
                 s.toast_message = msg
                 s.toast_tone = .Info
+            }
+        }
+        .GitApplyLine { old_ln, new_ln, raw_code, is_add, reverse } => {
+            if s.git_selected_path.is_empty() {
+                s.toast_message = "Select a changed file first"
+                s.toast_tone = .Warning
+            } else {
+                let patch = forge_ade_blood.core.git.build_single_line_patch(s.git_selected_path, old_ln, new_ln, raw_code, is_add)
+                let msg = s.eng.git.apply_patch_text(s.eng.workspace_root, patch, true, reverse)
+                s.eng.refresh_git()
+                s.git_diff_text = s.eng.git.diff_file(s.eng.workspace_root, s.git_selected_path, s.git_selected_staged)
+                s.toast_message = msg.clone()
+                s.toast_tone = if msg.contains("failed") { .Danger } else { .Success }
+            }
+        }
+        .StudioRenameAsset { index, title } => {
+            if s.eng.studio.rename_asset(index, title) {
+                s.toast_message = "Renamed artifact to ${title}"
+                s.toast_tone = .Success
+            }
+        }
+        .StudioSetTags { index, csv_tags } => {
+            if s.eng.studio.set_asset_tags(index, csv_tags) {
+                s.toast_message = "Updated artifact tags"
+                s.toast_tone = .Success
+            }
+        }
+        .StudioRestoreVersion { index, ver } => {
+            if s.eng.studio.restore_asset_version(index, ver) {
+                if index < s.eng.studio.assets.len() {
+                    s.studio_source_text = std.sys.Fs.read_text(s.eng.studio.assets[index].path) catch { _ => "" }
+                }
+                s.studio_pending_reload = true
+                s.toast_message = "Restored version v${ver}"
+                s.toast_tone = .Success
+            }
+        }
+        .StudioCreateArtifact { title, kind } => {
+            let slug_low = forge_ade_blood.rakit.permission.to_lower_ascii(title.trim()).replace(" ", "-")
+            let html = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>${title}</title><style>body{margin:0;background:#0d1117;color:#e6edf3;font-family:system-ui,sans-serif;display:grid;place-items:center;height:100vh}h1{font-size:2rem;letter-spacing:-0.02em}</style></head><body><h1>${title}</h1></body></html>"
+            let out_p = forge_ade_blood.core.studio.save_bundle_html(s.eng.data_dir, slug_low, kind, html)
+            s.eng.studio.load()
+            s.studio_new_title_draft = ""
+            for ai in 0..s.eng.studio.assets.len() {
+                if s.eng.studio.assets[ai].path == out_p {
+                    let _ = s.eng.studio.rename_asset(ai, title)
+                    s.studio_selected_idx = ai
+                    break
+                }
+            }
+            s.studio_tab = .Canvas
+            s.toast_message = "Created ${title}"
+            s.toast_tone = .Success
+        }
+        .StudioExportToRepo { index } => {
+            if index < s.eng.studio.assets.len() && !s.eng.workspace_root.is_empty() {
+                let a = s.eng.studio.assets[index]
+                let dst_dir = std.path.join(s.eng.workspace_root, ".forge/studio")
+                let _ = std.sys.Fs.make_dir_all(dst_dir) catch { _ => {} }
+                let leaf = workspace_leaf(a.name).replace(" ", "-")
+                let fname = if leaf.ends_with(".html") { leaf } else { "${leaf}.html" }
+                let dst = std.path.join(dst_dir, fname)
+                let body = std.sys.Fs.read_text(a.path) catch { _ => "" }
+                if !body.is_empty() {
+                    match forge_ade_blood.core.fsutil.write_text_atomic(dst.clone(), body) {
+                        .Ok(_) => { s.toast_message = "Copied to ${dst}"; s.toast_tone = .Success }
+                        .Err(e) => { s.toast_message = "Copy failed: $e"; s.toast_tone = .Danger }
+                    }
+                }
             }
         }
         .SshForgetHostKey => {
