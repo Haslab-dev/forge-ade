@@ -327,24 +327,50 @@ pub fn draw_git_surface(
                         }
                         v.rect("git-dh-sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
                         v.scroll("git-diff", ui.Box { w: .Fill, h: .Fill, gap: 1.0, pad: ui.Insets.all(10.0), style: st_scroll }) { mut v =>
-                            if s.git_diff_text.trim().is_empty() {
+                            let sel_low_g = forge_ade_blood.rakit.permission.to_lower_ascii(s.git_selected_path)
+                            let is_sel_img = sel_low_g.ends_with(".png") || sel_low_g.ends_with(".jpg") || sel_low_g.ends_with(".jpeg") || sel_low_g.ends_with(".webp") || sel_low_g.ends_with(".gif")
+                            if s.git_selected_path.is_empty() || (!is_sel_img && s.git_diff_text.trim().is_empty()) {
                                 v.col("gd-empty-w", ui.Box { w: .Fill, pad: ui.Insets.all(48.0), align: .Center }) { mut v =>
                                     v.text("gd-empty", "Select a modified file on the left to inspect its diff.", st_muted)
                                 }
-                            } else if s.git_diff_text.contains("Binary files ") && (s.git_selected_path.ends_with(".png") || s.git_selected_path.ends_with(".jpg") || s.git_selected_path.ends_with(".jpeg") || s.git_selected_path.ends_with(".webp") || s.git_selected_path.ends_with(".gif")) {
-                                let st_bin = v.style(ui.Style { bg: .Some(c_elev), border: .Some(c_border), border_w: 1.0, radius: 10.0, pad: ui.Insets.all(24.0) })
-                                v.row("gd-bin-wrap", ui.Box { w: .Fill, justify: .Center, pad: ui.Insets.all(24.0) }) { mut v =>
-                                    v.col("gd-bin-card", ui.Box { w: .Fixed { pt: 500.0 }, h: .Hug, gap: 10.0, align: .Center, style: st_bin }) { mut v =>
-                                        let _ = draw_tabler_icon(s, mut v, "gd-bin-ic", "Photo", "a", 24.0)
-                                        v.text("gd-bin-t", "Binary image modified: ${workspace_leaf(s.git_selected_path)}", st_med)
-                                        v.text("gd-bin-s", s.git_selected_path, st_muted)
-                                        if !draw_cached_image_fit(s, mut v, "gd-bin-img", "img-${s.git_selected_path}", 440.0, 260.0) {
-                                            v.row("gd-bin-ldw", ui.Box { w: .Fill, h: .Fixed { pt: 22.0 }, justify: .Center, align: .Center }) { mut v =>
-                                                v.text("gd-bin-ld", "Open in Editor to inspect the full-resolution image preview.", st_muted)
+                            } else if is_sel_img {
+                                let st_bin = v.style(ui.Style { bg: .Some(c_elev), border: .Some(pal.c_border_subtle()), border_w: 1.0, radius: 10.0, pad: ui.Insets.all(16.0) })
+                                let st_img_pane = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(pal.c_border_subtle()), border_w: 1.0, radius: 8.0, pad: ui.Insets.all(10.0) })
+                                v.col("gd-bin-wrap", ui.Box { w: .Fill, gap: 12.0, pad: ui.Insets.all(8.0) }) { mut v =>
+                                    v.row("gd-bin-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_bin }) { mut v =>
+                                        v.row("gd-bin-hl", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                                            let _ = draw_tabler_icon(s, mut v, "gd-bin-ic", "Photo", "a", 18.0)
+                                            v.col("gd-bin-ht", ui.Box { w: .Hug, gap: 1.0 }) { mut v =>
+                                                v.text("gd-bin-t", "Image Diff · ${workspace_leaf(s.git_selected_path)}", st_med)
+                                                v.text("gd-bin-s", s.git_selected_path, st_muted)
                                             }
                                         }
-                                        v.row("gd-bin-opw", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, justify: .Center, align: .Center }) { mut v =>
-                                            chip_tabler_btn(s, mut v, "gd-bin-op", "Open in Editor", "Code", true, pal, Msg.OpenGitFileInEditor { path: s.git_selected_path.clone() })
+                                        chip_tabler_btn(s, mut v, "gd-bin-op", "Open in Editor", "Code", true, pal, Msg.OpenGitFileInEditor { path: s.git_selected_path.clone() })
+                                    }
+                                    v.row("gd-img-sbs", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
+                                        v.col("gd-img-before", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: st_img_pane }) { mut v =>
+                                            v.row("gd-ib-h", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                                v.text("gd-ib-t", "HEAD (Before)", st_del)
+                                                v.text("gd-ib-s", if s.git_img_before_ready { "Committed" } else { "Not in HEAD" }, st_muted)
+                                            }
+                                            if s.git_img_before_ready && draw_cached_image_fit(s, mut v, "gd-bin-img-b", "img-git-before-${s.git_selected_path}", 340.0, 260.0) {
+                                                // Rendered HEAD image
+                                            } else {
+                                                v.col("gd-ib-em", ui.Box { w: .Fill, h: .Fixed { pt: 180.0 }, justify: .Center, align: .Center }) { mut v =>
+                                                    v.text("gd-ib-emt", if s.git_img_before_ready { "Decoding HEAD snapshot..." } else { "New image (not present in HEAD)" }, st_muted)
+                                                }
+                                            }
+                                        }
+                                        v.col("gd-img-after", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: st_img_pane }) { mut v =>
+                                            v.row("gd-ia-h", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                                v.text("gd-ia-t", "Working Tree (After)", st_add)
+                                                v.text("gd-ia-s", "Current", st_muted)
+                                            }
+                                            if !draw_cached_image_fit(s, mut v, "gd-bin-img", "img-${s.git_selected_path}", 340.0, 260.0) {
+                                                v.col("gd-ia-em", ui.Box { w: .Fill, h: .Fixed { pt: 180.0 }, justify: .Center, align: .Center }) { mut v =>
+                                                    v.text("gd-ia-emt", "Decoding working tree image...", st_muted)
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1118,6 +1144,7 @@ priv fn draw_git_patch_cards(
     let global_hk: u64 = 0
     for fi in 0..file_bodies.len() {
         let fname = file_names[fi]
+        let diff_lang = forge_ade_blood.core.syntax.detect_lang(fname)
         let lines = file_bodies[fi]
         let adds_n: u64 = 0
         let dels_n: u64 = 0
@@ -1187,8 +1214,14 @@ priv fn draw_git_patch_cards(
                                         if !ws.is_empty() { v.text("gpaws-$blk_id-$fi-$li", ws, st_code_a) }
                                     }
                                 } else {
-                                    v.text("gpac-$blk_id-$fi-$li", disp, st_code_a)
+                                    if !diff_lang.is_empty() && diff_lang != "plain" {
+                                        draw_syntax_line("gpas-$blk_id-$fi-$li", disp, diff_lang, s.eng.theme.dark, 11.8, mut v)
+                                    } else {
+                                        v.text("gpac-$blk_id-$fi-$li", disp, st_code_a)
+                                    }
                                 }
+                            } else if !diff_lang.is_empty() && diff_lang != "plain" {
+                                draw_syntax_line("gpas-$blk_id-$fi-$li", disp, diff_lang, s.eng.theme.dark, 11.8, mut v)
                             } else {
                                 v.text("gpac-$blk_id-$fi-$li", disp, st_code_a)
                             }
@@ -1223,8 +1256,14 @@ priv fn draw_git_patch_cards(
                                         if !ws.is_empty() { v.text("gpdws-$blk_id-$fi-$li", ws, st_code_d) }
                                     }
                                 } else {
-                                    v.text("gpdc-$blk_id-$fi-$li", disp, st_code_d)
+                                    if !diff_lang.is_empty() && diff_lang != "plain" {
+                                        draw_syntax_line("gpds-$blk_id-$fi-$li", disp, diff_lang, s.eng.theme.dark, 11.8, mut v)
+                                    } else {
+                                        v.text("gpdc-$blk_id-$fi-$li", disp, st_code_d)
+                                    }
                                 }
+                            } else if !diff_lang.is_empty() && diff_lang != "plain" {
+                                draw_syntax_line("gpds-$blk_id-$fi-$li", disp, diff_lang, s.eng.theme.dark, 11.8, mut v)
                             } else {
                                 v.text("gpdc-$blk_id-$fi-$li", disp, st_code_d)
                             }
@@ -1242,7 +1281,11 @@ priv fn draw_git_patch_cards(
                         v.row("gpxo-$blk_id-$fi-$li", ui.Box { w: .Fixed { pt: 32.0 }, justify: .End }) { mut v => v.text("gpxot-$blk_id-$fi-$li", "${old_ln}", st_lnum) }
                         v.row("gpxn-$blk_id-$fi-$li", ui.Box { w: .Fixed { pt: 32.0 }, justify: .End }) { mut v => v.text("gpxnt-$blk_id-$fi-$li", "${new_ln}", st_lnum) }
                         v.text("gpxp-$blk_id-$fi-$li", " ", st_lnum)
-                        v.text("gpxc-$blk_id-$fi-$li", disp, st_code)
+                        if !diff_lang.is_empty() && diff_lang != "plain" {
+                            draw_syntax_line("gpxs-$blk_id-$fi-$li", disp, diff_lang, s.eng.theme.dark, 11.8, mut v)
+                        } else {
+                            v.text("gpxc-$blk_id-$fi-$li", disp, st_code)
+                        }
                     }
                     old_ln += 1
                     new_ln += 1

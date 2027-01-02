@@ -4041,13 +4041,13 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .EditorReplaceOne => {
-            if !s.editor_find_query.is_empty() && !s.editor_search_regex {
+            if !s.editor_find_query.is_empty() {
                 let hits = forge_ade_blood.core.editor_scope.find_in_file_opts(
                     s.editor_draft,
                     s.editor_find_query,
                     s.editor_search_case,
                     s.editor_find_whole_word,
-                    false,
+                    s.editor_search_regex,
                 )
                 let target_ln: u64 = if !hits.is_empty() && s.editor_find_match_idx < hits.len() { hits[s.editor_find_match_idx] } else { 0 }
                 let (next_txt, did) = forge_ade_blood.core.editor_scope.replace_one_in_file(
@@ -4057,6 +4057,7 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                     target_ln,
                     s.editor_search_case,
                     s.editor_find_whole_word,
+                    s.editor_search_regex,
                 )
                 if did {
                     s.editor_draft = next_txt
@@ -4072,17 +4073,18 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .EditorReplaceAll => {
             if !s.editor_find_query.is_empty() {
-                let use_opts = s.editor_search_case || s.editor_find_whole_word
-                if !use_opts && !s.editor_search_regex && s.native_editor_was_open && s.native_editor_loaded_path == s.editor_path {
+                let use_opts = s.editor_search_case || s.editor_find_whole_word || s.editor_search_regex
+                if !use_opts && s.native_editor_was_open && s.native_editor_loaded_path == s.editor_path {
                     s.editor_replace_pending = true
                     s.editor_status = "Replacing in native editor..."
-                } else if !s.editor_search_regex {
+                } else {
                     let (next_txt, cnt) = forge_ade_blood.core.editor_scope.replace_all_in_file_opts(
                         s.editor_draft,
                         s.editor_find_query,
                         s.editor_replace_draft,
                         s.editor_search_case,
                         s.editor_find_whole_word,
+                        s.editor_search_regex,
                     )
                     s.editor_draft = next_txt
                     s.editor_dirty = s.editor_draft != s.editor_disk_baseline
@@ -4229,6 +4231,26 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .SetRenameFileDraft { value } => s.rename_file_draft = value,
+        .OpenRenameFileFor { rel_path } => {
+            s.context_menu_kind = ""
+            s.rename_file_target = rel_path.clone()
+            s.rename_file_draft = rel_path
+            s.active_modal = .RenameFile
+            cmds.focus(ui.key("mrn-in"))
+        }
+        .DuplicateWorkspaceFile { rel_path } => {
+            s.context_menu_kind = ""
+            s.pending = .DuplicateWorkspaceFile { rel_path }
+        }
+        .RequestDeleteWorkspaceFile { rel_path } => {
+            s.context_menu_kind = ""
+            s.confirm_delete_file_path = rel_path
+        }
+        .CancelDeleteWorkspaceFile => s.confirm_delete_file_path = "",
+        .ConfirmDeleteWorkspaceFile { rel_path } => {
+            s.confirm_delete_file_path = ""
+            s.pending = .DeleteWorkspaceFile { rel_path }
+        }
         .RenameWorkspaceFile => {
             let from = if s.rename_file_target.trim().is_empty() { s.editor_path.clone() } else { s.rename_file_target.clone() }
             let to = s.rename_file_draft.trim()
@@ -6186,6 +6208,43 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             s.editor_raw_mode = true
             s.editor_status = "Created"
         }
+        .DuplicateWorkspaceFile { rel_path } => {
+            match s.eng.workspace.duplicate_file(rel_path) {
+                .Ok(new_rel) => {
+                    s.eng.workspace.refresh()
+                    s.toast_message = "Duplicated → ${new_rel}"
+                    s.toast_tone = .Success
+                }
+                .Err(e) => {
+                    s.toast_message = "Duplicate failed: $e"
+                    s.toast_tone = .Danger
+                }
+            }
+        }
+        .DeleteWorkspaceFile { rel_path } => {
+            match s.eng.workspace.delete_file(rel_path.clone()) {
+                .Ok(_) => {
+                    s.eng.workspace.refresh()
+                    s.eng.refresh_git()
+                    if s.editor_path == rel_path {
+                        s.editor_path = ""
+                        s.editor_draft = ""
+                        s.editor_dirty = false
+                    }
+                    let next_tabs: Vec<str> = []
+                    for t in s.editor_open_tabs {
+                        if t != rel_path { next_tabs.push(t.clone()) }
+                    }
+                    s.editor_open_tabs = next_tabs
+                    s.toast_message = "Deleted ${rel_path}"
+                    s.toast_tone = .Info
+                }
+                .Err(e) => {
+                    s.toast_message = "Delete failed: $e"
+                    s.toast_tone = .Danger
+                }
+            }
+        }
         .GenerateCommitMsg => {
             let msg = forge_ade_blood.core.commitmsg.generate(s.eng.git, s.eng.rakit.llm, s.eng.workspace_root)
             if !msg.is_empty() { s.commit_draft = msg }
@@ -6260,9 +6319,16 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                 s.git_diff_text = d
             }
             let pl = forge_ade_blood.rakit.permission.to_lower_ascii(path)
+            s.git_img_before_ready = false
             if pl.ends_with(".png") || pl.ends_with(".jpg") || pl.ends_with(".jpeg") || pl.ends_with(".webp") || pl.ends_with(".gif") || pl.ends_with(".svg") {
                 s.pending_image_decode_key = "img-${path}"
                 s.pending_image_decode_path = std.path.join(s.eng.workspace_root, path)
+                let ext = if pl.ends_with(".png") { "png" } else if pl.ends_with(".jpg") || pl.ends_with(".jpeg") { "jpg" } else if pl.ends_with(".webp") { "webp" } else if pl.ends_with(".gif") { "gif" } else { "svg" }
+                let before_tmp = forge_ade_blood.core.fsutil.temp_path("git-head", ext)
+                if s.eng.git.extract_head_blob_to(s.eng.workspace_root, path.clone(), before_tmp.clone()) {
+                    s.git_img_before_ready = true
+                    s.pending_image_decode_queue.push(("img-git-before-${path}", before_tmp))
+                }
             }
         }
         .FetchModels => {
@@ -7783,8 +7849,8 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
                 8.0
             } else if s.context_menu_kind == "rail" || s.context_menu_kind == "sidebar" {
                 7.0
-            } else if s.context_menu_kind == "file" {
-                8.0
+            } else if s.context_menu_kind == "file" || s.context_menu_kind == "editor-file" {
+                11.0
             } else {
                 6.0
             }
@@ -8590,6 +8656,16 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
                 r.invalidate_all()
             }
         }
+        if app_state.pending_image_decode_path.is_empty() && !app_state.pending_image_decode_queue.is_empty() {
+            let (nk, np) = app_state.pending_image_decode_queue[0].clone()
+            let rest_q: Vec<(str, str)> = []
+            for qi in 1..app_state.pending_image_decode_queue.len() {
+                rest_q.push(app_state.pending_image_decode_queue[qi].clone())
+            }
+            app_state.pending_image_decode_queue = rest_q
+            app_state.pending_image_decode_key = nk
+            app_state.pending_image_decode_path = np
+        }
         if !app_state.pending_image_decode_path.is_empty() && r.window_handle(ui.app.MAIN) != 0 {
             let host = r.window_handle(ui.app.MAIN)
             let p_path = app_state.pending_image_decode_path.clone()
@@ -9158,7 +9234,7 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
             r.invalidate_all()
             // Only wake immediately for one-shot actions, NOT `.ContinueTurn` (which is paced at 80ms via idle wait to prevent UI-thread starvation!).
             let is_cont = match app_state.pending { .ContinueTurn => true, _ => false }
-            if !app_state.pending_queue.is_empty() || (!(app_state.pending is .None) && !is_cont) || !app_state.pending_image_decode_path.is_empty() {
+            if !app_state.pending_queue.is_empty() || (!(app_state.pending is .None) && !is_cont) || !app_state.pending_image_decode_path.is_empty() || !app_state.pending_image_decode_queue.is_empty() {
                 r.wake_now()
             }
         }

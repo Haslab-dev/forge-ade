@@ -1,0 +1,74 @@
+namespace forge_ade_blood.tests.wave15_editor_git
+
+test "linear single-pass replace avoids infinite expansion when replacement contains query" {
+    let (res, cnt) = forge_ade_blood.core.editor_scope.replace_all_in_file_opts(
+        "foo bar foo\nFOO baz",
+        "foo",
+        "foobar",
+        false,
+        false,
+        false,
+    )
+    assert cnt == 3
+    assert res == "foobar bar foobar\nfoobar baz"
+
+    let (res_ww, cnt_ww) = forge_ade_blood.core.editor_scope.replace_all_in_file_opts(
+        "foo foobar foo",
+        "foo",
+        "baz",
+        true,
+        true,
+        false,
+    )
+    assert cnt_ww == 2
+    assert res_ww == "baz foobar baz"
+}
+
+test "regex span search and regex Replace One / Replace All work cross-platform" {
+    let sp = forge_ade_blood.core.workspace.regex_find_span_from("v\\d+\\.\\d+", "release v12.34 ready", 0, true)
+    assert sp == .Some((8u64, 14u64))
+
+    let (r1, did1) = forge_ade_blood.core.editor_scope.replace_one_in_file(
+        "item_1 = 10\nitem_2 = 20",
+        "item_\\d+",
+        "slot",
+        2,
+        true,
+        false,
+        true,
+    )
+    assert did1
+    assert r1 == "item_1 = 10\nslot = 20"
+
+    let (r_all, cnt_all) = forge_ade_blood.core.editor_scope.replace_all_in_file_opts(
+        "id=100 id=200\nID=300",
+        "id=\\d+",
+        "id=X",
+        false,
+        false,
+        true,
+    )
+    assert cnt_all == 3
+    assert r_all == "id=X id=X\nid=X"
+}
+
+test "workspace duplicate_file and delete_file enforce safe paths and unique copy names" {
+    provide { std.sys.Host } {
+        let td = std.r#test.TempDir.with_prefix("forge-ws15")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let dir = td.path()
+        std.sys.write_text(std.path.join(dir, "demo.blood"), "fn main() {}")?
+        let ws = forge_ade_blood.core.workspace.WorkspaceState.new(dir)
+        ws.refresh()
+        assert ws.files.len() == 1
+
+        let c1 = ws.duplicate_file("demo.blood")
+        assert c1 == .Ok("demo_copy.blood")
+        let c2 = ws.duplicate_file("demo.blood")
+        assert c2 == .Ok("demo_copy2.blood")
+
+        assert ws.delete_file("../escape.txt") is .Err(_)
+        assert ws.delete_file("demo_copy2.blood") == .Ok(true)
+        assert !(std.sys.Fs.exists(std.path.join(dir, "demo_copy2.blood")) ?? false)
+    }
+}

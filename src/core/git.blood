@@ -821,6 +821,33 @@ pub fn GitEngine.file_at_commit(_g: GitEngine, repo_path: str, rev: str, file_pa
     run_git(repo_path, ["show", "${r}:${fp}"]) catch { _ => "" }
 }
 
+/// Extract raw binary bytes of `HEAD:<file_path>` to `dst_path` (for lossless Image Diff).
+pub fn GitEngine.extract_head_blob_to(_g: GitEngine, repo_path: str, file_path: str, dst_path: str) -> bool needs { std.sys.Fs, std.sys.Process } {
+    let fp = file_path.trim()
+    let dst = dst_path.trim()
+    if fp.is_empty() || dst.is_empty() { return false }
+    let q_spec = forge_ade_blood.core.ssh.shell_quote("HEAD:${fp}")
+    let q_dst = forge_ade_blood.core.ssh.shell_quote(dst)
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args.push("-c")
+    cmd.args.push("git show ${q_spec} > ${q_dst} 2>/dev/null")
+    if !repo_path.is_empty() { cmd.cwd = repo_path.clone() }
+    let out = std.sys.Process.run_status(cmd) catch { _ => return false }
+    match out.status {
+        .Code { code } => {
+            if code == 0 {
+                if (try std.sys.Fs.stat(dst)) is .Ok(st) { return st.len > 0 }
+            }
+            let _ = std.sys.Fs.remove(dst) catch { _ => {} }
+            false
+        }
+        _ => {
+            let _ = std.sys.Fs.remove(dst) catch { _ => {} }
+            false
+        }
+    }
+}
+
 /// Reset current HEAD (`soft`, `mixed`, or `hard`).
 pub fn GitEngine.reset_mode(_g: GitEngine, repo_path: str, mode: str, target: str) -> str needs { std.sys.Process } {
     let m = mode.trim()

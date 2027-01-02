@@ -292,6 +292,8 @@ pub enum PendingAction {
     SaveIntegrations
     PickLocalWorkspace
     CreateNewFile { rel_path: str }
+    DuplicateWorkspaceFile { rel_path: str }
+    DeleteWorkspaceFile { rel_path: str }
     GenerateCommitMsg
     Commit
     SaveProvider
@@ -930,6 +932,11 @@ pub enum Msg {
     SetNewFolderDraft { value: str }
     CreateNewFolder
     SetRenameFileDraft { value: str }
+    OpenRenameFileFor { rel_path: str }
+    DuplicateWorkspaceFile { rel_path: str }
+    RequestDeleteWorkspaceFile { rel_path: str }
+    CancelDeleteWorkspaceFile
+    ConfirmDeleteWorkspaceFile { rel_path: str }
     RenameWorkspaceFile
     SetBranchQuery { value: str }
     PruneWorktrees
@@ -1301,6 +1308,10 @@ pub struct AppState {
     drawer_img_h: u32 = 0
     pending_image_decode_key: str = ""
     pending_image_decode_path: str = ""
+    pending_image_decode_queue: Vec<(str, str)> = []
+    git_img_before_ready: bool = false
+    confirm_delete_file_path: str = ""
+    editor_lsp_diagnostics: Vec<forge_ade_blood.core.lsp.LspDiagnostic> = []
     show_thread_find: bool = false
     thread_find_query: str = ""
     thread_find_idx: u64 = 0

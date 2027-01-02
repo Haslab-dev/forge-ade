@@ -145,7 +145,7 @@ pub fn WorkspaceState.new(root_dir: str = "") -> WorkspaceState {
 }
 
 /// Breadth-first scan up to `max_files` across the workspace (matching `workspace.go`).
-pub fn WorkspaceState.refresh(mut ws: WorkspaceState, max_files: u64 = 800) needs { std.sys.Fs } {
+pub fn WorkspaceState.refresh(mut ws: WorkspaceState, max_files: u64 = 4000) needs { std.sys.Fs } {
     ws.files.clear()
     ws.version += 1
     if ws.root_dir.is_empty() || !(std.sys.Fs.exists(ws.root_dir) ?? false) {
@@ -153,8 +153,8 @@ pub fn WorkspaceState.refresh(mut ws: WorkspaceState, max_files: u64 = 800) need
     }
     let queue: Vec<str> = [""]
     let depths: Vec<u64> = [0]
-    let max_depth: u64 = 6
-    let per_dir_cap: u64 = 120
+    let max_depth: u64 = 16
+    let per_dir_cap: u64 = 500
 
     loop (qi: u64 = 0) {
         if qi >= queue.len() || ws.files.len() >= max_files {
@@ -314,6 +314,41 @@ pub fn WorkspaceState.search_files(ws: WorkspaceState, opts: FileSearchOptions) 
     hits
 }
 
+/// Find the first `(start, end)` byte span matching `pattern` in `text` (at or after `from_idx`).
+pub fn regex_find_span_from(pattern: str, text: str, from_idx: u64, match_case: bool) -> Option<(u64, u64)> {
+    if pattern.is_empty() || from_idx > text.len() { return .None }
+    let p_src = if match_case { pattern.clone() } else { forge_ade_blood.rakit.permission.to_lower_ascii(pattern) }
+    let t_src = if match_case { text.clone() } else { forge_ade_blood.rakit.permission.to_lower_ascii(text) }
+    let best: Option<(u64, u64)> = .None
+    for alt in p_src.split("|") {
+        if alt.is_empty() { continue }
+        let cur_hit: Option<(u64, u64)> = if alt.starts_with("^") {
+            if from_idx == 0 {
+                if rx_match_here_end(alt, 1, t_src, 0, 0) is .Some(end_i) { .Some((0u64, end_i)) } else { .None }
+            } else {
+                .None
+            }
+        } else {
+            let found: Option<(u64, u64)> = .None
+            for i in from_idx..(t_src.len() + 1) {
+                if rx_match_here_end(alt, 0, t_src, i, 0) is .Some(end_i) {
+                    found = .Some((i, end_i))
+                    break
+                }
+            }
+            found
+        }
+        if cur_hit is .Some((cs, ce)) {
+            if best is .Some((bs, _)) {
+                if cs < bs { best = .Some((cs, ce)) }
+            } else {
+                best = .Some((cs, ce))
+            }
+        }
+    }
+    best
+}
+
 /// Bounded alternation-aware regex matcher for workspace `.*` search.
 /// Supports `^`, `$`, `.`, `*`, `+`, `?`, `|`, `[abc]`, `[a-z]`, `[^x]`, `\d`, `\w`, `\s`, and `\` escapes.
 pub fn regex_match_line(pattern: str, text: str, match_case: bool) -> bool {
@@ -420,6 +455,95 @@ priv fn rx_match_here(pat: str, pi: u64, text: str, ti: u64, depth: u64) -> bool
         return rx_match_here(pat, next_pi, text, ti + 1, depth + 1)
     }
     false
+}
+
+priv fn rx_match_here_end(pat: str, pi: u64, text: str, ti: u64, depth: u64) -> Option<u64> {
+    if depth > 256 { return .None }
+    if pi >= pat.len() { return .Some(ti) }
+    if pat.byte(pi) == '$' && pi + 1 == pat.len() {
+        return if ti == text.len() { .Some(ti) } else { .None }
+    }
+    let alen = rx_atom_len(pat, pi)
+    let next_pi = pi + alen
+    if next_pi < pat.len() {
+        let q = pat.byte(next_pi)
+        if q == '*' || q == '+' || q == '?' {
+            let after_q = next_pi + 1
+            if q == '?' {
+                if ti < text.len() && rx_match_atom(pat, pi, alen, text.byte(ti)) {
+                    if rx_match_here_end(pat, after_q, text, ti + 1, depth + 1) is .Some(end_i) {
+                        return .Some(end_i)
+                    }
+                }
+                return rx_match_here_end(pat, after_q, text, ti, depth + 1)
+            }
+            let min_n: u64 = if q == '+' { 1 } else { 0 }
+            let count: u64 = 0
+            while ti + count < text.len() && rx_match_atom(pat, pi, alen, text.byte(ti + count)) {
+                count += 1
+            }
+            if count < min_n { return .None }
+            let k = count
+            while true {
+                if rx_match_here_end(pat, after_q, text, ti + k, depth + 1) is .Some(end_i) {
+                    return .Some(end_i)
+                }
+                if k == min_n { break }
+                k -= 1
+            }
+            return .None
+        }
+    }
+    if ti < text.len() && rx_match_atom(pat, pi, alen, text.byte(ti)) {
+        return rx_match_here_end(pat, next_pi, text, ti + 1, depth + 1)
+    }
+    .None
+}
+
+/// Safely duplicate a file inside `ws.root_dir`, returning the new relative path.
+pub fn WorkspaceState.duplicate_file(ws: WorkspaceState, rel_path: str) -> Result<str, str> needs { std.sys.Fs } {
+    let clean = rel_path.trim()
+    if ws.root_dir.is_empty() || clean.is_empty() || clean.contains("..") {
+        return .Err("invalid file path")
+    }
+    let src = std.path.join(ws.root_dir, clean)
+    if !(std.sys.Fs.exists(src) ?? false) {
+        return .Err("file not found")
+    }
+    let raw = std.sys.Fs.read(src) catch { e => return .Err("read failed: $e") }
+    let dot_idx: i64 = -1
+    let slash_idx: i64 = -1
+    for i in 0..clean.len() {
+        let b = clean.byte(i)
+        if b == '/' { slash_idx = i.to_i64() }
+        if b == '.' { dot_idx = i.to_i64() }
+    }
+    let has_ext = dot_idx > slash_idx + 1
+    let stem = if has_ext { clean[0..dot_idx.to_u64()].clone() } else { clean.clone() }
+    let ext = if has_ext { clean[dot_idx.to_u64()..clean.len()].clone() } else { "" }
+    let cand = "${stem}_copy${ext}"
+    let n: u64 = 1
+    while (std.sys.Fs.exists(std.path.join(ws.root_dir, cand)) ?? false) && n < 200 {
+        n += 1
+        cand = "${stem}_copy${n}${ext}"
+    }
+    let dst = std.path.join(ws.root_dir, cand)
+    std.sys.Fs.write(dst, raw) catch { e => return .Err("write failed: $e") }
+    .Ok(cand)
+}
+
+/// Safely delete a file inside `ws.root_dir` (rejects path traversal).
+pub fn WorkspaceState.delete_file(ws: WorkspaceState, rel_path: str) -> Result<bool, str> needs { std.sys.Fs } {
+    let clean = rel_path.trim()
+    if ws.root_dir.is_empty() || clean.is_empty() || clean.starts_with("/") || clean.contains("..") {
+        return .Err("invalid file path")
+    }
+    let target = std.path.join(ws.root_dir, clean)
+    if !(std.sys.Fs.exists(target) ?? false) {
+        return .Err("file not found")
+    }
+    std.sys.Fs.remove(target) catch { e => return .Err("delete failed: $e") }
+    .Ok(true)
 }
 
 priv fn is_word_char(ch: str) -> bool {

@@ -2989,7 +2989,10 @@ pub fn draw_project_context_menu(
             context_menu_item(s, mut v, "ctx-ef-cp", "Copy Relative Path", "Copy", "", false, pal, Msg.CopyText { text: payload.clone() })
             context_menu_item(s, mut v, "ctx-ef-blm", "Git Blame", "GitBranch", "", false, pal, Msg.ShowGitBlame { rel_path: payload.clone() })
             context_menu_item(s, mut v, "ctx-ef-fhs", "File Git History", "History", "", false, pal, Msg.ShowFileHistory { rel_path: payload.clone() })
-            context_menu_item(s, mut v, "ctx-ef-rn", "Rename File...", "Pencil", "", false, pal, Msg.OpenModal { modal: .RenameFile })
+            v.rect("ctx-sep-2", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
+            context_menu_item(s, mut v, "ctx-ef-dup", "Duplicate File", "Copy", "", false, pal, Msg.DuplicateWorkspaceFile { rel_path: payload.clone() })
+            context_menu_item(s, mut v, "ctx-ef-rn", "Rename File...", "Pencil", "", false, pal, Msg.OpenRenameFileFor { rel_path: payload.clone() })
+            context_menu_item(s, mut v, "ctx-ef-del", "Delete File...", "Trash", "", true, pal, Msg.RequestDeleteWorkspaceFile { rel_path: payload.clone() })
             context_menu_item(s, mut v, "ctx-ef-rev", "Reveal in Finder", "FolderOpen", "", false, pal, Msg.RevealInFinder)
         } else if kind == "editor-tab" {
             let is_pinned = false

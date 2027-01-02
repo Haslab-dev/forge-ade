@@ -87,7 +87,96 @@ pub fn find_in_file_opts(
     hits
 }
 
+/// Replace all occurrences in one line (linear single-pass, safe even when `replacement` contains `query`).
+priv fn replace_line_literal_all(
+    line: str,
+    query: str,
+    replacement: str,
+    case_sens: bool,
+    whole_word: bool,
+    max_repl: u64,
+) -> (str, u64) {
+    if query.is_empty() { return (line.clone(), 0) }
+    let hay = if case_sens { line.clone() } else { forge_ade_blood.rakit.permission.to_lower_ascii(line) }
+    let needle = if case_sens { query.clone() } else { forge_ade_blood.rakit.permission.to_lower_ascii(query) }
+    let qlen = query.len()
+    let out = ""
+    let cursor: u64 = 0
+    let count: u64 = 0
+    while cursor <= line.len() {
+        if max_repl > 0 && count >= max_repl { break }
+        if cursor + qlen > hay.len() { break }
+        let rest = hay[cursor..hay.len()]
+        let rel = rest.find(needle) catch { _ => break }
+        let at = cursor + rel
+        let end_at = at + qlen
+        let ok_word = if !whole_word {
+            true
+        } else {
+            let b_ok = if at == 0 { true } else { !is_scope_word_byte(hay.byte(at - 1)) }
+            let a_ok = if end_at >= hay.len() { true } else { !is_scope_word_byte(hay.byte(end_at)) }
+            b_ok && a_ok
+        }
+        if ok_word {
+            out.push(line[cursor..at].clone())
+            out.push(replacement)
+            cursor = end_at
+            count += 1
+        } else {
+            out.push(line[cursor..(at + 1)].clone())
+            cursor = at + 1
+        }
+    }
+    if cursor < line.len() {
+        out.push(line[cursor..line.len()].clone())
+    }
+    (out, count)
+}
+
+priv fn is_scope_word_byte(b: u8) -> bool {
+    b == '_' || (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+priv fn replace_line_regex_all(
+    line: str,
+    pattern: str,
+    replacement: str,
+    case_sens: bool,
+    max_repl: u64,
+) -> (str, u64) {
+    if pattern.is_empty() { return (line.clone(), 0) }
+    let out = ""
+    let cursor: u64 = 0
+    let count: u64 = 0
+    while cursor <= line.len() {
+        if max_repl > 0 && count >= max_repl { break }
+        match forge_ade_blood.core.workspace.regex_find_span_from(pattern, line, cursor, case_sens) {
+            .Some((s, e)) => {
+                out.push(line[cursor..s].clone())
+                out.push(replacement)
+                count += 1
+                if e > s {
+                    cursor = e
+                } else {
+                    if s < line.len() {
+                        out.push(line[s..(s + 1)].clone())
+                        cursor = s + 1
+                    } else {
+                        cursor = line.len() + 1
+                    }
+                }
+            }
+            .None => break,
+        }
+    }
+    if cursor < line.len() {
+        out.push(line[cursor..line.len()].clone())
+    }
+    (out, count)
+}
+
 /// Replace the first matching occurrence of `query` on `target_line` (1-indexed; `0` means first match overall).
+/// Supports literal, case-sensitive, whole-word, and regex modes.
 pub fn replace_one_in_file(
     content: str,
     query: str,
@@ -95,11 +184,11 @@ pub fn replace_one_in_file(
     target_line: u64,
     case_sens: bool,
     whole_word: bool,
+    use_regex: bool = false,
 ) -> (str, bool) {
     if query.is_empty() {
         return (content.clone(), false)
     }
-    let needle = if case_sens { query.clone() } else { forge_ade_blood.rakit.permission.to_lower_ascii(query) }
     let out = ""
     let replaced = false
     let ln: u64 = 1
@@ -108,18 +197,16 @@ pub fn replace_one_in_file(
         if !first { out.push("\n") }
         first = false
         if !replaced && (target_line == 0 || ln == target_line) {
-            let hay = if case_sens { l.clone() } else { forge_ade_blood.rakit.permission.to_lower_ascii(l) }
-            let matched = hay.contains(needle) && (!whole_word || forge_ade_blood.core.workspace.line_has_whole_word(hay, needle))
-            if matched {
-                let pos = try { hay.find(needle)? } catch { _ => l.len() }
-                if pos < l.len() && pos + query.len() <= l.len() {
-                    out.push(l[0..pos].clone())
-                    out.push(replacement)
-                    out.push(l[(pos + query.len())..l.len()].clone())
-                    replaced = true
-                    ln += 1
-                    continue
-                }
+            let (next_l, c) = if use_regex {
+                replace_line_regex_all(l, query, replacement, case_sens, 1)
+            } else {
+                replace_line_literal_all(l, query, replacement, case_sens, whole_word, 1)
+            }
+            if c > 0 {
+                out.push(next_l)
+                replaced = true
+                ln += 1
+                continue
             }
         }
         out.push(l.clone())
@@ -129,26 +216,34 @@ pub fn replace_one_in_file(
     (out, replaced)
 }
 
-/// Replace all occurrences honoring `case_sens` and `whole_word`, returning `(updated_text, count)`.
+/// Linear single-pass Replace All honoring `case_sens`, `whole_word`, and `use_regex`.
 pub fn replace_all_in_file_opts(
     content: str,
     query: str,
     replacement: str,
     case_sens: bool,
     whole_word: bool,
+    use_regex: bool = false,
 ) -> (str, u64) {
     if query.is_empty() {
         return (content.clone(), 0)
     }
-    let cur = content.clone()
-    let count: u64 = 0
-    while count < 10000 {
-        let (next, did) = replace_one_in_file(cur, query, replacement, 0, case_sens, whole_word)
-        if !did || next == cur { break }
-        cur = next
-        count += 1
+    let out = ""
+    let total: u64 = 0
+    let first = true
+    for l in content.lines() {
+        if !first { out.push("\n") }
+        first = false
+        let (next_l, c) = if use_regex {
+            replace_line_regex_all(l, query, replacement, case_sens, 0)
+        } else {
+            replace_line_literal_all(l, query, replacement, case_sens, whole_word, 0)
+        }
+        out.push(next_l)
+        total += c
     }
-    (cur, count)
+    if content.ends_with("\n") { out.push("\n") }
+    (out, total)
 }
 
 /// Replace all exact occurrences of `query` with `replacement`.
