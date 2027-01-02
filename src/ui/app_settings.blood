@@ -1,0 +1,692 @@
+namespace forge_ade_blood.ui
+
+// Domain reducer & host pending executor: Settings, Providers, Accounts, Theme/Fonts, Keybindings, Skills, Hooks & Music.
+
+pub fn reduce_settings_msg(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Msg> {
+    let _ = cmds
+    match move msg {
+        .SetSettingsSection { section } => {
+            if s.mode != .Settings { s.prev_mode = s.mode }
+            s.settings_section = section
+            s.settings_provider_view = ""
+            s.mode = .Settings
+            s.active_modal = .None
+            s.show_quota_popover = false
+            s.show_header_menu = false
+        }
+        .SetSettingsFilter { value } => s.settings_filter = value,
+        .OpenRailShortcutMenu { name, dir } => {
+            s.context_menu_kind = "rail"
+            s.context_menu_name = name
+            s.context_menu_dir = dir
+            s.context_menu_payload = ""
+            s.context_menu_x = 62.0
+            s.context_menu_y = 140.0
+            s.show_workspace_picker = false
+            s.show_history_flyout = false
+            s.rail_project_popover_dir = ""
+            s.rail_popover_name = ""
+        }
+        .ToggleSettingsPet => {
+            s.settings_pet_enabled = !s.settings_pet_enabled
+            s.eng.coding_pet_enabled = s.settings_pet_enabled
+            s.pending = .SaveUiPrefs
+        }
+        .SetSettingsPetSize { size } => {
+            s.settings_pet_size = size.clone()
+            s.eng.coding_pet_size = size
+            s.pending = .SaveUiPrefs
+        }
+        .SetSettingsUsageRange { range } => s.settings_usage_range = range,
+        .SetSettingsExtTab { tab } => s.settings_ext_tab = tab,
+        .ToggleSettingsWebProvider { provider } => {
+            if provider == "parallel" { s.settings_web_parallel = !s.settings_web_parallel }
+            else if provider == "exa" { s.settings_web_exa = !s.settings_web_exa }
+            else if provider == "firecrawl" { s.settings_web_firecrawl = !s.settings_web_firecrawl }
+            else if provider == "ddg" { s.settings_web_ddg = !s.settings_web_ddg }
+            s.pending = .SaveIntegrations
+        }
+        .SetSettingsWebKey { value } => {
+            s.settings_web_key = value
+            s.pending = .SaveIntegrations
+        }
+        .ToggleSettingsBrowserOpt { opt } => {
+            if opt == "headless" { s.settings_browser_headless = !s.settings_browser_headless }
+            else if opt == "autofollow" { s.settings_browser_autofollow = !s.settings_browser_autofollow }
+            s.pending = .SaveIntegrations
+        }
+        .ToggleSettingsComputerUse => {
+            s.settings_computer_use = !s.settings_computer_use
+            s.pending = .SaveIntegrations
+        }
+        .PickBackgroundImage => s.pending = .PickBackgroundImage,
+        .ClearBackgroundImage => {
+            s.eng.theme.background_image_path = ""
+            s.eng.theme.background_kind = ""
+            s.pending = .SaveUiPrefs
+        }
+        .AdjustBackgroundBlur { delta } => {
+            let nb = s.eng.theme.background_blur + delta
+            s.eng.theme.background_blur = if nb < 0.0 { 0.0 } else if nb > 36.0 { 36.0 } else { nb }
+            s.pending = .SaveUiPrefs
+        }
+        .AdjustBackgroundOpacity { delta } => {
+            let no = s.eng.theme.background_opacity + delta
+            s.eng.theme.background_opacity = if no < 0.05 { 0.05 } else if no > 1.0 { 1.0 } else { no }
+            s.pending = .SaveUiPrefs
+        }
+        .SetSettingsSchedName { value } => s.settings_sched_name = value,
+        .SetSettingsSchedCron { value } => s.settings_sched_cron = value,
+        .SetSettingsSchedPrompt { value } => s.settings_sched_prompt = value,
+        .SetSettingsMcpName { value } => s.settings_mcp_name = value,
+        .SetSettingsMcpCmd { value } => s.settings_mcp_cmd = value,
+        .AddSettingsMcpServer => {
+            let nm = s.settings_mcp_name.trim()
+            if !nm.is_empty() {
+                let cmd = s.settings_mcp_cmd.trim()
+                s.eng.integrations.mcp_servers.push(forge_ade_blood.core.integrations.McpServerSummary {
+                    name: nm.clone(),
+                    command: cmd,
+                    server_type: "local",
+                    enabled: true,
+                })
+                s.settings_mcp_name = ""
+                s.settings_mcp_cmd = ""
+                s.toast_message = "MCP server added & saved"
+                s.toast_tone = .Success
+                s.pending = .SaveMcpServersDisk
+            }
+        }
+        .DeleteSettingsMcpServer { name } => {
+            let next: Vec<forge_ade_blood.core.integrations.McpServerSummary> = []
+            for c in s.eng.integrations.mcp_servers {
+                if c.name != name { next.push(c.clone()) }
+            }
+            s.eng.integrations.mcp_servers = next
+            s.pending = .SaveMcpServersDisk
+        }
+        .SetSettingsSkillName { value } => s.settings_skill_name = value,
+        .SetSettingsSkillBody { value } => s.settings_skill_body = value,
+        .AddSettingsSkill => {
+            let nm = s.settings_skill_name.trim()
+            if !nm.is_empty() {
+                let body_s = s.settings_skill_body.trim()
+                s.eng.rakit.skills.skills.insert(nm.clone(), forge_ade_blood.rakit.skills.Skill {
+                    name: nm.clone(),
+                    description: forge_ade_blood.core.fsutil.clip_ellipsis(body_s, 96),
+                    body: body_s.clone(),
+                    scope: "workspace",
+                })
+                s.settings_skill_name = ""
+                s.settings_skill_body = ""
+                s.toast_message = "Skill saved to disk"
+                s.toast_tone = .Success
+                s.pending = .SaveSkillsDisk { name: nm, body: body_s }
+            }
+        }
+        .TestActiveProvider => {
+            s.provider_test_status = "Testing provider…"
+            s.pending = .TestActiveProvider
+        }
+        .DeleteActiveProvider => {
+            let pid = s.eng.rakit.llm.config.active_provider_id.clone()
+            let next: Vec<forge_ade_blood.rakit.llm.ProviderProfile> = []
+            for p in s.eng.rakit.llm.config.profiles {
+                if p.id != pid { next.push(p.clone()) }
+            }
+            s.eng.rakit.llm.config.profiles = next
+            if !s.eng.rakit.llm.config.profiles.is_empty() {
+                s.eng.rakit.llm.config.active_provider_id = s.eng.rakit.llm.config.profiles[0].id.clone()
+            }
+            s.toast_message = "Removed provider $pid"
+            s.toast_tone = .Info
+            s.pending = .SaveUiPrefs
+        }
+        .ResetGeneralSettings => {
+            s.eng.settings.auto_save = true
+            s.eng.settings.enable_snapshots = true
+            s.eng.theme.chat_width = "full"
+            s.settings_shell = "/bin/zsh"
+            s.eng.settings.default_shell = "/bin/zsh"
+            s.toast_message = "General settings reset"
+            s.toast_tone = .Info
+            s.pending = .SaveUiPrefs
+        }
+        .SetSafetyWlDraft { value } => s.safety_wl_draft = value,
+        .AddSafetyWlEntry => {
+            let pat = s.safety_wl_draft.trim()
+            if !pat.is_empty() {
+                let dup = false
+                for ex in s.eng.settings.integrations.safety_whitelist {
+                    if forge_ade_blood.rakit.permission.eq_ignore_case(ex, pat) { dup = true; break }
+                }
+                if !dup {
+                    s.eng.settings.integrations.safety_whitelist.push(pat)
+                    s.eng.rakit.safety_whitelist = s.eng.settings.integrations.safety_whitelist.clone()
+                    s.pending = .SaveIntegrations
+                    s.toast_message = "Added whitelist prefix"
+                    s.toast_tone = .Success
+                }
+                s.safety_wl_draft = ""
+            }
+        }
+        .RemoveSafetyWlEntry { index } => {
+            if index < s.eng.settings.integrations.safety_whitelist.len() {
+                let next: Vec<str> = []
+                for wi in 0..s.eng.settings.integrations.safety_whitelist.len() {
+                    if wi != index { next.push(s.eng.settings.integrations.safety_whitelist[wi].clone()) }
+                }
+                s.eng.settings.integrations.safety_whitelist = next
+                s.eng.rakit.safety_whitelist = s.eng.settings.integrations.safety_whitelist.clone()
+                s.pending = .SaveIntegrations
+                s.toast_message = "Removed whitelist prefix"
+                s.toast_tone = .Info
+            }
+        }
+        .AddRailShortcut { name } => {
+            s.eng.add_project_to_rail_shortcut(name)
+            s.context_menu_kind = ""
+            s.pending = .SaveUiPrefs
+        }
+        .RemoveRailShortcut { name } => {
+            s.eng.remove_project_from_rail_shortcut(name)
+            s.context_menu_kind = ""
+            s.pending = .SaveUiPrefs
+        }
+        .ToggleQuotaPopover => {
+            s.show_quota_popover = !s.show_quota_popover
+            s.show_header_menu = false
+            s.show_model_picker = false
+            s.show_acp_picker = false
+        }
+        .SetPaletteQuery { value } => { s.palette_query = value; s.modal_sel_idx = 0 }
+        .SetRulesDraft { value } => s.rules_draft = value,
+        .ToggleTheme => {
+            s.eng.theme.toggle_appearance()
+            s.pending = .SaveUiPrefs
+        }
+        .SwitchAntigravityAccount { account_id } => {
+            if s.eng.accounts.set_active(account_id) {
+                s.status_banner = "Active account switched (session only — use native agy to persist)"
+            }
+        }
+        .RefreshAccounts => {
+            s.pending = .RefreshQuotas
+            s.status_banner = "Refreshing quotas…"
+            s.toast_message = "Refreshing quotas…"
+            s.toast_tone = .Info
+        }
+        .SetPalette { palette } => {
+            s.eng.theme.palette = palette
+            s.pending = .SaveUiPrefs
+        }
+        .SetShortcutBinding { action, binding } => {
+            s.custom_keybindings.insert(action, binding)
+            s.pending = .SaveKeybindings
+        }
+        .ResetShortcutsAll => {
+            s.custom_keybindings = Map.new()
+            s.pending = .SaveKeybindings
+        }
+        .InstallMcpCatalog { name, command } => {
+            let exists = false
+            for c in s.eng.integrations.mcp_servers { if c.name == name { exists = true; break } }
+            if !exists {
+                s.eng.integrations.mcp_servers.push(forge_ade_blood.core.integrations.McpServerSummary {
+                    name: name.clone(),
+                    command,
+                    server_type: "local",
+                    enabled: true,
+                })
+                s.toast_message = "Installed MCP server: ${name}"
+                s.toast_tone = .Success
+                s.pending = .SaveMcpServersDisk
+            }
+        }
+        .SyncForgeMcpAgents => {
+            s.toast_message = "Saved ${s.eng.integrations.mcp_servers.len()} MCP server(s) to mcp_servers.json (external CLI sync pending)"
+            s.toast_tone = .Info
+            s.pending = .SaveMcpServersDisk
+        }
+        .SetProviderDraft { value } => s.eng.settings.draft_provider_id = value,
+        .PickProviderPreset { provider_id } => {
+            s.eng.settings.draft_provider_id = provider_id.clone()
+            s.eng.settings.draft_base_url = forge_ade_blood.rakit.llm.default_base_url(provider_id)
+        }
+        .SaveProvider => s.pending = .SaveProvider,
+        .RefreshMcpTools => s.pending = .RefreshMcp,
+        .SetShortcutsQuery { value } => s.shortcuts_query = value,
+        .SetAccountsSubtab { tab } => s.accounts_subtab = tab,
+        .MusicPlayPause => s.pending = .MusicPlayPause,
+        .MusicNext => s.pending = .MusicNext,
+        .MusicToggleShuffle => s.music_shuffle = !s.music_shuffle,
+        .MusicCycleRepeat => s.music_repeat_mode = (s.music_repeat_mode + 1u8) % 3u8,
+        .MusicClearPlaylist => s.pending = .MusicClearPlaylist,
+        .MusicRefresh => s.pending = .MusicRefresh,
+        .MusicSelectTrack { index } => s.pending = .MusicSelectTrack { index },
+        .MusicAddTracks => s.pending = .MusicAddTracks,
+        .MusicRemoveTrack { index } => s.pending = .MusicRemoveTrack { index },
+        .MusicAdjustVolume { delta } => {
+            let cur_i = s.music_volume.to_i64() + delta.to_i64()
+            let next_v: u64 = if cur_i < 0 { 0 } else if cur_i > 100 { 100 } else { cur_i.to_u64() }
+            s.music_volume = next_v
+            s.pending = .MusicSaveVolume { volume: next_v }
+        }
+        .SetMcpPlayServer { value } => s.mcp_play_server = value,
+        .SetMcpPlayTool { value } => s.mcp_play_tool = value,
+        .SetMcpPlayArgs { value } => s.mcp_play_args = value,
+        .RunMcpPlayground => s.pending = .RunMcpPlayground,
+        .SetFontFamily { family } => {
+            s.eng.theme.font_family = family.clone()
+            s.toast_message = "Font family set to ${family}"
+            s.toast_tone = .Info
+            s.pending = .SaveUiPrefs
+        }
+        .AdjustFontSize { delta } => {
+            let next = s.eng.theme.font_size + delta
+            let clamped = if next < 11.0 { 11.0 } else if next > 18.0 { 18.0 } else { next }
+            s.eng.theme.font_size = clamped
+            s.toast_message = "Font size: ${clamped.to_u64()}px"
+            s.toast_tone = .Info
+            s.pending = .SaveUiPrefs
+        }
+        .ToggleSettingsAdvanced => s.settings_advanced_mode = !s.settings_advanced_mode,
+        .SetBackgroundKind { kind } => {
+            s.eng.theme.background_kind = kind.clone()
+            if kind == "preset" {
+                if s.eng.theme.background_preset.is_empty() {
+                    s.eng.theme.background_preset = "aurora"
+                }
+                s.eng.theme.glass_enabled = true
+            } else if kind == "image" {
+                s.eng.theme.glass_enabled = true
+            }
+            s.pending = .SaveUiPrefs
+        }
+        .SetSettingsProviderView { view, provider_id } => {
+            s.settings_provider_view = view.clone()
+            s.provider_test_status = ""
+            if view == "add" {
+                s.eng.settings.draft_provider_id = ""
+                s.eng.settings.draft_base_url = ""
+                s.eng.settings.draft_api_key = ""
+                s.eng.settings.draft_model = ""
+                s.settings_provider_name_draft = ""
+                s.settings_provider_proto_draft = "openai"
+            } else if view == "detail" && !provider_id.is_empty() {
+                s.eng.rakit.llm.config.active_provider_id = provider_id.clone()
+                s.eng.settings.draft_provider_id = provider_id.clone()
+                for p in s.eng.rakit.llm.config.profiles {
+                    if p.id == provider_id {
+                        s.settings_provider_name_draft = p.name.clone()
+                        s.settings_provider_proto_draft = if p.protocol.is_empty() { "openai" } else { p.protocol.clone() }
+                        s.eng.settings.draft_base_url = p.base_url.clone()
+                        s.eng.settings.draft_api_key = p.api_key.clone()
+                        s.eng.settings.draft_model = if !p.selected_models.is_empty() {
+                            p.selected_models[0].clone()
+                        } else if !p.available_models.is_empty() {
+                            p.available_models[0].clone()
+                        } else {
+                            ""
+                        }
+                        break
+                    }
+                }
+            }
+        }
+        .SetSettingsProviderFilter { filter } => s.settings_provider_filter = filter,
+        .SetSettingsProviderQuery { value } => s.settings_provider_query = value,
+        .SetProviderNameDraft { value } => s.settings_provider_name_draft = value,
+        .SetProviderProtoDraft { protocol } => s.settings_provider_proto_draft = protocol,
+        .StartPresetProvider { name, protocol, base_url, default_models } => {
+            let slug = forge_ade_blood.rakit.permission.to_lower_ascii(name).replace(" ", "-").replace(".", "").replace("(", "").replace(")", "")
+            s.settings_provider_view = "add"
+            s.settings_provider_name_draft = name
+            s.settings_provider_proto_draft = protocol
+            s.eng.settings.draft_provider_id = slug
+            s.eng.settings.draft_base_url = base_url
+            s.eng.settings.draft_api_key = ""
+            s.eng.settings.draft_model = default_models
+            s.provider_test_status = ""
+        }
+        .ToggleProviderEnabled { provider_id } => {
+            for i in 0..s.eng.rakit.llm.config.profiles.len() {
+                if s.eng.rakit.llm.config.profiles[i].id == provider_id {
+                    s.eng.rakit.llm.config.profiles[i].enabled = !s.eng.rakit.llm.config.profiles[i].enabled
+                    let state_lbl = if s.eng.rakit.llm.config.profiles[i].enabled { "Enabled" } else { "Paused" }
+                    s.toast_message = "${s.eng.rakit.llm.config.profiles[i].name}: $state_lbl"
+                    s.toast_tone = .Info
+                    break
+                }
+            }
+            s.pending = .SaveProviders
+        }
+        .DeleteProviderById { provider_id } => {
+            let next: Vec<forge_ade_blood.rakit.llm.ProviderProfile> = []
+            for p in s.eng.rakit.llm.config.profiles {
+                if p.id != provider_id { next.push(p.clone()) }
+            }
+            s.eng.rakit.llm.config.profiles = next
+            if s.eng.rakit.llm.config.active_provider_id == provider_id {
+                s.eng.rakit.llm.config.active_provider_id = if !s.eng.rakit.llm.config.profiles.is_empty() {
+                    s.eng.rakit.llm.config.profiles[0].id.clone()
+                } else {
+                    ""
+                }
+            }
+            if s.settings_provider_view == "detail" && s.eng.settings.draft_provider_id == provider_id {
+                s.settings_provider_view = ""
+            }
+            s.pending = .SaveProviders
+            s.toast_message = "Removed provider $provider_id"
+            s.toast_tone = .Info
+        }
+        .FetchProviderModelsById { provider_id } => {
+            s.eng.settings.status_msg = "Syncing models…"
+            s.pending = .FetchProviderModelsById { provider_id }
+        }
+        other => return .Some(move other),
+    }
+    .None
+}
+
+pub fn exec_settings_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal.LivePtyPool, move action: PendingAction) -> Option<PendingAction> needs { std.sys.Env, std.sys.Fs, std.sys.Process, pty.PtySys, std.os.Libc, forge_ade_blood.core.wkwebview.WkWebViewSys } {
+    let _ = ptys
+    match move action {
+        .PickBackgroundImage => {
+            let picked = forge_ade_blood.core.wkwebview.pick_file("Choose Wallpaper Image", "png,jpg,jpeg,webp,gif,bmp,heic")
+            if !picked.is_empty() {
+                s.eng.theme.background_image_path = picked
+                s.eng.theme.background_kind = "image"
+                s.eng.save_ui_prefs()
+                s.toast_message = "Wallpaper updated"
+                s.toast_tone = .Success
+            }
+        }
+        .SaveMcpServersDisk => {
+            s.eng.integrations.save_mcp_servers()
+        }
+        .SaveSkillsDisk { name, body } => {
+            let safe = name.replace("/", "_").replace(" ", "-")
+            if !s.eng.workspace_root.is_empty() && !safe.is_empty() {
+                let sdir = std.path.join(std.path.join(s.eng.workspace_root, ".forge/skills"), safe)
+                std.sys.Fs.make_dir_all(sdir) catch { _ => {} }
+                let doc = "---\nname: ${name}\ndescription: ${forge_ade_blood.core.fsutil.clip_ellipsis(body, 96)}\n---\n\n${body}\n"
+                let _ = forge_ade_blood.core.fsutil.write_text_atomic(std.path.join(sdir, "SKILL.md"), doc)
+            }
+        }
+        .FetchProviderModelsById { provider_id } => {
+            let found_opt: Option<forge_ade_blood.rakit.llm.ProviderProfile> = .None
+            for p in s.eng.rakit.llm.config.profiles {
+                if p.id == provider_id {
+                    found_opt = .Some(p.clone())
+                    break
+                }
+            }
+            if found_opt is .Some(profile) {
+                let models = s.eng.rakit.llm.fetch_models(profile) catch {
+                    err => {
+                        let emsg = forge_ade_blood.rakit.llm.format_llm_error(err)
+                        s.eng.settings.status_msg = emsg.clone()
+                        s.provider_test_status = "Failed: $emsg"
+                        s.toast_message = "Model sync failed"
+                        s.toast_tone = .Danger
+                        return .None
+                    }
+                }
+                for i in 0..s.eng.rakit.llm.config.profiles.len() {
+                    if s.eng.rakit.llm.config.profiles[i].id == profile.id {
+                        s.eng.rakit.llm.config.profiles[i].available_models = models.clone()
+                        if s.eng.rakit.llm.config.profiles[i].selected_models.is_empty() && !models.is_empty() {
+                            s.eng.rakit.llm.config.profiles[i].selected_models = [models[0].clone()]
+                        }
+                        break
+                    }
+                }
+                s.eng.save_all() catch { _ => {} }
+                s.eng.settings.status_msg = "Synced ${models.len()} models for ${profile.name}"
+                s.provider_test_status = "Connected · ${models.len()} models available"
+                s.toast_message = "Synced ${models.len()} models"
+                s.toast_tone = .Success
+            }
+        }
+        .SaveProviders => {
+            s.eng.save_all() catch { _ => {} }
+        }
+        .SaveProvider => {
+            let raw_name = s.settings_provider_name_draft.trim()
+            let pid = s.eng.settings.draft_provider_id.trim()
+            if pid.is_empty() && !raw_name.is_empty() {
+                pid = forge_ade_blood.rakit.permission.to_lower_ascii(raw_name).replace(" ", "-")
+            }
+            if pid.is_empty() { return .None }
+            let disp_name = if raw_name.is_empty() { pid.clone() } else { raw_name }
+            let proto = if s.settings_provider_proto_draft == "anthropic" || forge_ade_blood.rakit.permission.to_lower_ascii(pid).contains("anthropic") || forge_ade_blood.rakit.permission.to_lower_ascii(s.eng.settings.draft_base_url).contains("anthropic") {
+                "anthropic"
+            } else {
+                "openai"
+            }
+            let base = if !s.eng.settings.draft_base_url.trim().is_empty() {
+                s.eng.settings.draft_base_url.trim()
+            } else {
+                forge_ade_blood.rakit.llm.default_base_url(pid)
+            }
+            let models: Vec<str> = []
+            for part in s.eng.settings.draft_model.split(",") {
+                let t = part.trim()
+                if !t.is_empty() { models.push(t) }
+            }
+            let existing_avail: Vec<str> = []
+            let existing_sel: Vec<str> = []
+            let existing_enabled = true
+            for p in s.eng.rakit.llm.config.profiles {
+                if p.id == pid {
+                    existing_avail = p.available_models.clone()
+                    existing_sel = p.selected_models.clone()
+                    existing_enabled = p.enabled
+                    break
+                }
+            }
+            let final_sel = if !models.is_empty() { models.clone() } else { existing_sel }
+            let final_avail = if !existing_avail.is_empty() { existing_avail } else { final_sel.clone() }
+            s.eng.rakit.llm.upsert_profile(forge_ade_blood.rakit.llm.ProviderProfile {
+                id: pid.clone(),
+                name: disp_name.clone(),
+                protocol: proto,
+                base_url: base,
+                api_key: s.eng.settings.draft_api_key.trim(),
+                available_models: final_avail,
+                selected_models: final_sel.clone(),
+                enabled: existing_enabled,
+            })
+            s.eng.rakit.llm.config.active_provider_id = pid.clone()
+            if !final_sel.is_empty() {
+                s.eng.rakit.llm.config.active_model = final_sel[0].clone()
+            }
+            s.eng.save_all() catch { _ => {} }
+            s.eng.settings.status_msg = "Saved $disp_name"
+            s.toast_message = "Saved provider $disp_name"
+            s.toast_tone = .Success
+            s.settings_provider_view = ""
+        }
+        .RefreshMcp => {
+            s.eng.rakit.mcp.load_from_canonical(s.eng.rakit.canonical)
+            s.eng.rakit.mcp.refresh_connections()
+            s.status_banner = "MCP ${s.eng.rakit.mcp.connections.len()} servers"
+        }
+        .MusicRefresh => {
+            let snap = forge_ade_blood.core.music.load_playlist(s.eng.data_dir)
+            s.music_playing = snap.playing
+            s.music_title = snap.title
+            s.music_artist = snap.artist
+            s.music_app = snap.app_name
+            s.music_tracks = snap.tracks
+            s.music_current_idx = snap.current_idx
+            s.music_volume = snap.volume
+        }
+        .MusicSelectTrack { index } => {
+            if index < s.music_tracks.len() {
+                s.music_current_idx = index
+                let tr = s.music_tracks[index]
+                s.music_title = tr.title.clone()
+                forge_ade_blood.core.music.stop_local_audio()
+                s.music_playing = forge_ade_blood.core.wkwebview.audio_play(tr.path, s.music_volume)
+            }
+        }
+        .MusicPlayPause => {
+            if s.music_tracks.is_empty() {
+                let snap = forge_ade_blood.core.music.load_playlist(s.eng.data_dir)
+                s.music_tracks = snap.tracks
+                s.music_current_idx = snap.current_idx
+                s.music_title = snap.title
+            }
+            if !s.music_tracks.is_empty() {
+                let idx = if s.music_current_idx < s.music_tracks.len() { s.music_current_idx } else { 0 }
+                let tr = s.music_tracks[idx]
+                s.music_title = tr.title.clone()
+                s.music_playing = forge_ade_blood.core.wkwebview.audio_toggle_pause(tr.path, s.music_volume)
+            } else {
+                s.music_playing = false
+            }
+        }
+        .MusicNext => {
+            if forge_ade_blood.core.music.pick_next_track_idx(s.music_current_idx, s.music_tracks.len(), s.music_shuffle, s.music_repeat_mode, s.frame_now_ns, false) is .Some(next_i) {
+                s.music_current_idx = next_i
+                let tr = s.music_tracks[next_i]
+                s.music_title = tr.title.clone()
+                s.music_playing = forge_ade_blood.core.wkwebview.audio_play(tr.path, s.music_volume)
+            }
+        }
+        .MusicClearPlaylist => {
+            forge_ade_blood.core.wkwebview.audio_stop()
+            forge_ade_blood.core.music.stop_local_audio()
+            s.music_tracks = []
+            s.music_current_idx = 0
+            s.music_playing = false
+            s.music_title = "Playlist empty"
+            s.music_artist = ""
+            let mst = forge_ade_blood.core.music.MusicState { playing: false, title: "", artist: "", current_idx: 0, volume: s.music_volume, tracks: [] }
+            let _ = forge_ade_blood.core.music.save_playlist(s.eng.data_dir, mst)
+            s.toast_message = "Cleared playlist"
+            s.toast_tone = .Info
+        }
+        .MusicAddTracks => {
+            let paths = forge_ade_blood.core.wkwebview.pick_files("Add Audio Tracks")
+            if !paths.is_empty() {
+                let mst = forge_ade_blood.core.music.MusicState {
+                    playing: s.music_playing,
+                    title: s.music_title.clone(),
+                    artist: s.music_artist.clone(),
+                    current_idx: s.music_current_idx,
+                    volume: s.music_volume,
+                    tracks: s.music_tracks.clone(),
+                }
+                for p in paths {
+                    forge_ade_blood.core.music.add_track(mut mst, p)
+                }
+                let _ = forge_ade_blood.core.music.save_playlist(s.eng.data_dir, mst)
+                s.music_tracks = mst.tracks
+                if !s.music_tracks.is_empty() && s.music_current_idx < s.music_tracks.len() {
+                    s.music_title = s.music_tracks[s.music_current_idx].title.clone()
+                    s.music_artist = "${s.music_tracks.len()} tracks"
+                }
+                s.toast_message = "Added ${paths.len()} track(s) to playlist"
+                s.toast_tone = .Success
+            }
+        }
+        .MusicRemoveTrack { index } => {
+            if index < s.music_tracks.len() {
+                let next_tr: Vec<forge_ade_blood.core.music.MusicTrack> = []
+                for ti in 0..s.music_tracks.len() {
+                    if ti != index { next_tr.push(s.music_tracks[ti].clone()) }
+                }
+                s.music_tracks = next_tr
+                if s.music_current_idx >= s.music_tracks.len() && !s.music_tracks.is_empty() {
+                    s.music_current_idx = s.music_tracks.len() - 1
+                } else if s.music_tracks.is_empty() {
+                    s.music_current_idx = 0
+                    s.music_playing = false
+                    forge_ade_blood.core.wkwebview.audio_stop()
+                    forge_ade_blood.core.music.stop_local_audio()
+                    s.music_title = "Playlist empty"
+                    s.music_artist = ""
+                }
+                let mst = forge_ade_blood.core.music.MusicState {
+                    playing: s.music_playing,
+                    title: s.music_title.clone(),
+                    artist: s.music_artist.clone(),
+                    current_idx: s.music_current_idx,
+                    volume: s.music_volume,
+                    tracks: s.music_tracks.clone(),
+                }
+                let _ = forge_ade_blood.core.music.save_playlist(s.eng.data_dir, mst)
+            }
+        }
+        .MusicSaveVolume { volume } => {
+            forge_ade_blood.core.wkwebview.audio_set_volume(volume)
+            let mst = forge_ade_blood.core.music.MusicState {
+                playing: s.music_playing,
+                title: s.music_title.clone(),
+                artist: s.music_artist.clone(),
+                current_idx: s.music_current_idx,
+                volume,
+                tracks: s.music_tracks.clone(),
+            }
+            let _ = forge_ade_blood.core.music.save_playlist(s.eng.data_dir, mst)
+        }
+        .RefreshQuotas => {
+            s.eng.accounts.load()
+            let glm_msg = ""
+            let glm_ok = false
+            for prof in s.eng.rakit.llm.config.profiles {
+                if forge_ade_blood.core.accounts.is_glm_provider(prof.id, prof.name, prof.base_url) && !prof.api_key.trim().is_empty() {
+                    let st = s.eng.accounts.refresh_glm_quota(prof.base_url, prof.api_key)
+                    glm_msg = st
+                    if !s.eng.accounts.live_glm_bars.is_empty() { glm_ok = true }
+                    break
+                }
+            }
+            if glm_ok {
+                s.toast_message = "Quotas refreshed · Z.AI $glm_msg"
+                s.toast_tone = .Success
+                s.status_banner = "Quotas updated ($glm_msg)"
+            } else if !glm_msg.is_empty() {
+                s.toast_message = "Quotas reloaded · Z.AI: $glm_msg"
+                s.toast_tone = .Warning
+                s.status_banner = "Z.AI quota: $glm_msg"
+            } else {
+                s.toast_message = "Quotas reloaded (${s.eng.accounts.accounts.len()} AGY · ${s.eng.accounts.external_accounts.len()} CLI)"
+                s.toast_tone = .Success
+                s.status_banner = "Quotas reloaded"
+            }
+        }
+        .RunMcpPlayground => {
+            if !s.mcp_play_args.trim().starts_with("{") && !s.mcp_play_args.trim().starts_with("[") {
+                s.mcp_play_output = "Invalid JSON arguments"
+            } else {
+                match s.eng.rakit.mcp.call_tool(s.mcp_play_server, s.mcp_play_tool, s.mcp_play_args) {
+                    .Ok(resp) => s.mcp_play_output = resp,
+                    .Err(err) => s.mcp_play_output = "MCP error: ${err}",
+                }
+            }
+        }
+        .TestActiveProvider => {
+            if s.eng.rakit.llm.active_profile() is .Some(prof) {
+                let models = s.eng.rakit.llm.fetch_models(prof) catch {
+                    err => {
+                        s.provider_test_status = "Failed: ${forge_ade_blood.rakit.llm.format_llm_error(err)}"
+                        return .None
+                    }
+                }
+                s.provider_test_status = "Connected · ${models.len()} models available"
+            } else {
+                s.provider_test_status = "No active provider selected"
+            }
+        }
+        .SaveKeybindings => {
+            save_keybindings(s.eng.data_dir, s.custom_keybindings)
+        }
+        other => return .Some(move other),
+    }
+    .None
+}

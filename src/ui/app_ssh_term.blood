@@ -1,0 +1,794 @@
+namespace forge_ade_blood.ui
+
+// Domain reducer & host pending executor: SSH Hosts, SFTP, Tunnels, Remote Companion Bridge & Live PTY Terminals.
+
+pub fn reduce_ssh_term_msg(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Msg> {
+    let _ = cmds
+    match move msg {
+        .ToggleTerminal => {
+            s.show_terminal = !s.show_terminal
+            if s.show_terminal {
+                if s.show_right_drawer && s.right_drawer_tab == .Terminal {
+                    s.show_right_drawer = false
+                }
+                if s.term_rt.tabs.is_empty() {
+                    s.pending = .TermSpawnLocal
+                }
+            }
+        }
+        .SetTermCmdDraft { value } => s.term_cmd_draft = value,
+        .RunTerminalCmd => {
+            if !s.term_cmd_draft.trim().is_empty() {
+                s.pending = .RunTerminalCmd
+            }
+        }
+        .ClearTerminal => s.term_output = "",
+        .SetSshPasswordDraft { value } => s.ssh_password_draft = value,
+        .SetSshPassphraseDraft { value } => s.ssh_passphrase_draft = value,
+        .TestSshConnection => {
+            s.ssh_test_status = "Testing connection…"
+            s.pending = .SshTestProfile
+        }
+        .ImportSshConfig => s.pending = .ImportSshConfig,
+        .PickSshKeyFile => s.pending = .PickSshKeyFile,
+        .DisconnectSshWorkspace => {
+            s.show_ssh_popover = false
+            s.pending = .SshDisconnectWs
+        }
+        .RequestDeleteSshProfile { id } => s.ssh_confirm_delete_id = id,
+        .CancelDeleteSshProfile => s.ssh_confirm_delete_id = "",
+        .SetSettingsShell { shell } => {
+            s.settings_shell = shell
+            s.pending = .SaveUiPrefs
+        }
+        .SetSshTunnelLocalDraft { value } => s.ssh_tunnel_local_draft = value,
+        .SetSshTunnelRemoteDraft { value } => s.ssh_tunnel_remote_draft = value,
+        .SshStartTunnel => s.pending = .SshStartTunnel,
+        .SshStopTunnel { local_port } => s.pending = .SshStopTunnel { local_port },
+        .SshRefreshRemoteFiles => s.pending = .SshRefreshRemoteFiles,
+        .RefreshRemoteStatus => s.pending = .RefreshRemoteStatus,
+        .StartRemoteBridge => s.pending = .StartRemoteBridge,
+        .RegenerateRemoteCode => s.pending = .RegenerateRemoteCode,
+        .RevokeRemoteDevice { id } => s.pending = .RevokeRemoteDevice { id },
+        .CopyRemotePairingUrl => {
+            let url = s.remote_status.pairing_url()
+            s.pending_clipboard_text = url
+            s.toast_message = "Copied pairing URL"
+            s.toast_tone = .Info
+        }
+        .SftpBeginMkdir => {
+            s.sftp_mode = "mkdir"
+            s.sftp_name_draft = ""
+            s.sftp_target_path = ""
+            s.sftp_status_msg = ""
+            cmds.focus(ui.key("sftp-name-in"))
+        }
+        .SftpBeginRename { remote_path, cur_name } => {
+            s.sftp_mode = "rename"
+            s.sftp_target_path = remote_path
+            s.sftp_name_draft = cur_name
+            s.sftp_status_msg = ""
+            cmds.focus(ui.key("sftp-name-in"))
+        }
+        .SftpSetNameDraft { value } => s.sftp_name_draft = value,
+        .SftpCancelInput => {
+            s.sftp_mode = ""
+            s.sftp_name_draft = ""
+            s.sftp_target_path = ""
+        }
+        .SftpConfirmMkdir => {
+            let nm = s.sftp_name_draft.trim()
+            if !nm.is_empty() {
+                s.sftp_mode = ""
+                s.sftp_name_draft = ""
+                s.pending = .SftpMkdir { name: nm }
+            }
+        }
+        .SftpConfirmRename => {
+            let nm = s.sftp_name_draft.trim()
+            let old = s.sftp_target_path.clone()
+            if !nm.is_empty() && !old.is_empty() {
+                s.sftp_mode = ""
+                s.sftp_name_draft = ""
+                s.sftp_target_path = ""
+                s.pending = .SftpRename { old_path: old, new_name: nm }
+            }
+        }
+        .SftpUploadFile => s.pending = .SftpUpload,
+        .SftpDownloadFile { remote_path, name } => s.pending = .SftpDownload { remote_path, name },
+        .SftpCancelDelete => s.sftp_confirm_rm_path = "",
+        .SftpConfirmDelete { remote_path } => {
+            s.sftp_confirm_rm_path = ""
+            s.pending = .SftpDelete { remote_path }
+        }
+        .SshForgetHostKey => s.pending = .SshForgetHostKey,
+        .TermToggleCmdBar => {
+            s.show_term_cmd_bar = !s.show_term_cmd_bar
+        }
+        .TermReconnectSsh { profile_id } => {
+            // Close the exited matching tab so reconnecting replaces it cleanly instead of duplicating tabs.
+            if !s.term_rt.tabs.is_empty() && s.term_rt.active_tab < s.term_rt.tabs.len() {
+                let act = s.term_rt.tabs[s.term_rt.active_tab]
+                if act.is_ssh && act.exited && act.ssh_profile_id == profile_id {
+                    s.pending_queue.push(.TermClose { index: s.term_rt.active_tab })
+                }
+            }
+            s.mode = .Agent
+            s.agent_pane = .SshShell
+            s.pending = .TermSpawnSsh { id: profile_id }
+        }
+        .OpenExternalTerminal => s.pending = .OpenExternalTerminal,
+        .RunDrawerTermCmd { cmd } => {
+            s.term_cmd_draft = cmd
+            s.pending = .RunTerminalCmd
+        }
+        .ToggleSshPopover => {
+            s.show_ssh_popover = !s.show_ssh_popover
+            s.show_quota_popover = false
+            s.show_header_menu = false
+        }
+        .ToggleBotsShowAllMsgs => {
+            s.bots_show_all_msgs = !s.bots_show_all_msgs
+        }
+        .ToggleSidebarFilterMenu => s.show_sidebar_filter_menu = !s.show_sidebar_filter_menu,
+        .TermNewLocalTab => s.pending = .TermSpawnLocal,
+        .TermCopyOutput => {
+            s.context_menu_kind = ""
+            if !s.term_rt.tabs.is_empty() {
+                let idx = if s.term_rt.active_tab < s.term_rt.tabs.len() { s.term_rt.active_tab } else { 0 }
+                s.pending_clipboard_text = forge_ade_blood.core.terminal.strip_ansi(s.term_rt.tabs[idx].recent_text.clone())
+                s.toast_message = "Copied terminal output"
+                s.toast_tone = .Info
+            }
+        }
+        .TermPasteClipboard => {
+            s.context_menu_kind = ""
+            s.pending_term_paste = true
+        }
+        .TermBeginRenameTab => {
+            s.context_menu_kind = ""
+            if !s.term_rt.tabs.is_empty() {
+                let idx = if s.term_rt.active_tab < s.term_rt.tabs.len() { s.term_rt.active_tab } else { 0 }
+                s.term_rename_idx = idx.to_i64()
+                s.term_rename_draft = s.term_rt.tabs[idx].title.clone()
+                cmds.focus(ui.key("term-rn-in"))
+            }
+        }
+        .TermSetRenameDraft { value } => s.term_rename_draft = value,
+        .TermCancelRenameTab => {
+            s.term_rename_idx = -1
+            s.term_rename_draft = ""
+        }
+        .TermSelectTab { index } => {
+            if index < s.term_rt.tabs.len() {
+                s.term_rt.active_tab = index
+                s.active_modal = .None
+            }
+        }
+        .TermSelectMainTab { index } => {
+            if index < s.term_rt.tabs.len() {
+                s.term_rt.active_tab = index
+                s.mode = .Agent
+                s.agent_pane = .SshShell
+                s.active_modal = .None
+            }
+        }
+        .TermCloseTab { index } => s.pending = .TermClose { index },
+        .TermSendText { text } => s.pending = .TermWrite { text },
+        .ToggleTermSnippets => s.show_term_snippets = !s.show_term_snippets,
+        .TermScanPorts => s.pending = .TermScanPorts,
+        .TermExplainWithAi => {
+            let tail = if !s.term_rt.tabs.is_empty() {
+                let idx = if s.term_rt.active_tab < s.term_rt.tabs.len() { s.term_rt.active_tab } else { 0 }
+                s.term_rt.tabs[idx].recent_text.clone()
+            } else {
+                s.term_output.clone()
+            }
+            let clean_tail = forge_ade_blood.core.terminal.strip_ansi(tail)
+            s.prompt_draft = "Explain or fix this terminal output:\n```\n${forge_ade_blood.core.fsutil.clip_ellipsis(clean_tail, 1400)}\n```"
+            s.mode = .Agent
+            s.agent_pane = .Chat
+        }
+        .SshNewDraft => {
+            s.ssh_selected_id = ""
+            s.ssh_draft_label = ""
+            s.ssh_draft_host = ""
+            s.ssh_draft_port = "22"
+            s.ssh_draft_user = "root"
+            s.ssh_draft_auth = "key_file"
+            s.ssh_password_draft = ""
+            s.ssh_draft_key = "~/.ssh/id_ed25519"
+            s.ssh_passphrase_draft = ""
+            s.ssh_draft_path = "/home"
+            s.ssh_draft_jump = ""
+            s.ssh_status_msg = ""
+            s.ssh_test_status = ""
+            s.ssh_key_missing = false
+            s.pending = .SshCheckKeyPath
+        }
+        .SshSetSearch { value } => s.ssh_search_query = value,
+        .SshSelectProfile { id } => {
+            s.ssh_selected_id = id.clone()
+            s.ssh_test_status = ""
+            s.ssh_status_msg = ""
+            for p in s.ssh_profiles {
+                if p.id == id {
+                    s.ssh_draft_label = p.label.clone()
+                    s.ssh_draft_host = p.host.clone()
+                    s.ssh_draft_port = "${p.port}"
+                    s.ssh_draft_user = p.username.clone()
+                    s.ssh_draft_auth = p.auth_method.clone()
+                    s.ssh_password_draft = p.password.clone()
+                    s.ssh_draft_key = p.key_path.clone()
+                    s.ssh_passphrase_draft = p.key_passphrase.clone()
+                    s.ssh_draft_path = p.remote_path.clone()
+                    s.ssh_draft_jump = p.proxy_jump.clone()
+                    break
+                }
+            }
+            s.pending = .SshCheckKeyPath
+        }
+        .SshSetDraftField { field, value } => {
+            if field == "label" { s.ssh_draft_label = value }
+            else if field == "host" { s.ssh_draft_host = value }
+            else if field == "port" { s.ssh_draft_port = value }
+            else if field == "user" { s.ssh_draft_user = value }
+            else if field == "auth" {
+                s.ssh_draft_auth = value
+                s.pending = .SshCheckKeyPath
+            }
+            else if field == "key" {
+                s.ssh_draft_key = value
+                s.pending = .SshCheckKeyPath
+            }
+            else if field == "path" { s.ssh_draft_path = value }
+            else if field == "jump" { s.ssh_draft_jump = value }
+        }
+        .SshSaveProfile => {
+            let host = s.ssh_draft_host.trim()
+            if !host.is_empty() {
+                let port_opt = forge_ade_blood.core.ssh.parse_valid_port(s.ssh_draft_port)
+                let .Some(port) = port_opt else {
+                    s.ssh_test_status = "Port must be 1–65535"
+                    return .None
+                }
+                let user = if s.ssh_draft_user.trim().is_empty() { "root" } else { s.ssh_draft_user.trim() }
+                let label = if s.ssh_draft_label.trim().is_empty() { host.clone() } else { s.ssh_draft_label.trim() }
+                let id = if s.ssh_selected_id.is_empty() { "ssh-${s.ssh_profiles.len() + 1}-${host}" } else { s.ssh_selected_id.clone() }
+                let updated = false
+                for i in 0..s.ssh_profiles.len() {
+                    if s.ssh_profiles[i].id == id {
+                        s.ssh_profiles[i].label = label.clone()
+                        s.ssh_profiles[i].host = host.clone()
+                        s.ssh_profiles[i].port = port
+                        s.ssh_profiles[i].username = user.clone()
+                        s.ssh_profiles[i].auth_method = s.ssh_draft_auth.clone()
+                        s.ssh_profiles[i].password = s.ssh_password_draft.clone()
+                        s.ssh_profiles[i].key_path = s.ssh_draft_key.clone()
+                        s.ssh_profiles[i].key_passphrase = s.ssh_passphrase_draft.clone()
+                        s.ssh_profiles[i].remote_path = s.ssh_draft_path.clone()
+                        s.ssh_profiles[i].proxy_jump = s.ssh_draft_jump.trim()
+                        updated = true
+                        break
+                    }
+                }
+                if !updated {
+                    s.ssh_profiles.push(forge_ade_blood.core.ssh.SshHostProfile {
+                        id: id.clone(),
+                        label,
+                        host,
+                        port,
+                        username: user,
+                        auth_method: s.ssh_draft_auth.clone(),
+                        password: s.ssh_password_draft.clone(),
+                        key_path: s.ssh_draft_key.clone(),
+                        key_passphrase: s.ssh_passphrase_draft.clone(),
+                        remote_path: s.ssh_draft_path.clone(),
+                        proxy_jump: s.ssh_draft_jump.trim(),
+                    })
+                    s.ssh_selected_id = id
+                }
+                s.ssh_test_status = ""
+                s.ssh_status_msg = "Host saved to ~/.forge-ade/ssh_saved_hosts.json"
+                s.pending = .SshSaveProfiles
+            }
+        }
+        .SshSaveAndShell => {
+            let host = s.ssh_draft_host.trim()
+            if !host.is_empty() {
+                let port_opt = forge_ade_blood.core.ssh.parse_valid_port(s.ssh_draft_port)
+                let .Some(port) = port_opt else {
+                    s.ssh_test_status = "Port must be 1–65535"
+                    return .None
+                }
+                let user = if s.ssh_draft_user.trim().is_empty() { "root" } else { s.ssh_draft_user.trim() }
+                let label = if s.ssh_draft_label.trim().is_empty() { host.clone() } else { s.ssh_draft_label.trim() }
+                let id = if s.ssh_selected_id.is_empty() { "ssh-${s.ssh_profiles.len() + 1}-${host}" } else { s.ssh_selected_id.clone() }
+                let found = false
+                for i in 0..s.ssh_profiles.len() {
+                    if s.ssh_profiles[i].id == id {
+                        s.ssh_profiles[i].label = label.clone()
+                        s.ssh_profiles[i].host = host.clone()
+                        s.ssh_profiles[i].port = port
+                        s.ssh_profiles[i].username = user.clone()
+                        s.ssh_profiles[i].auth_method = s.ssh_draft_auth.clone()
+                        s.ssh_profiles[i].password = s.ssh_password_draft.clone()
+                        s.ssh_profiles[i].key_path = s.ssh_draft_key.clone()
+                        s.ssh_profiles[i].key_passphrase = s.ssh_passphrase_draft.clone()
+                        s.ssh_profiles[i].remote_path = s.ssh_draft_path.clone()
+                        s.ssh_profiles[i].proxy_jump = s.ssh_draft_jump.trim()
+                        found = true
+                        break
+                    }
+                }
+                if !found {
+                    s.ssh_profiles.push(forge_ade_blood.core.ssh.SshHostProfile {
+                        id: id.clone(),
+                        label,
+                        host,
+                        port,
+                        username: user,
+                        auth_method: s.ssh_draft_auth.clone(),
+                        password: s.ssh_password_draft.clone(),
+                        key_path: s.ssh_draft_key.clone(),
+                        key_passphrase: s.ssh_passphrase_draft.clone(),
+                        remote_path: s.ssh_draft_path.clone(),
+                        proxy_jump: s.ssh_draft_jump.trim(),
+                    })
+                    s.ssh_selected_id = id.clone()
+                }
+                s.active_modal = .None
+                s.show_ssh_popover = false
+                s.mode = .Agent
+                s.agent_pane = .SshShell
+                s.pending = .TermSpawnSsh { id }
+            }
+        }
+        .SshOpenShell { id } => {
+            s.active_modal = .None
+            s.show_ssh_popover = false
+            s.mode = .Agent
+            s.agent_pane = .SshShell
+            s.pending = .TermSpawnSsh { id }
+        }
+        .SshOpenSftpDrawer { profile_id } => {
+            s.pending = .SshConnectWs { id: profile_id }
+        }
+        .SshConnectWorkspace { id } => {
+            s.active_modal = .None
+            s.show_ssh_popover = false
+            s.pending = .SshConnectWs { id }
+        }
+        .SshDeleteProfile { id } => {
+            let next: Vec<forge_ade_blood.core.ssh.SshHostProfile> = []
+            for p in s.ssh_profiles {
+                if p.id != id { next.push(p.clone()) }
+            }
+            s.ssh_profiles = next
+            s.ssh_confirm_delete_id = ""
+            if s.ssh_selected_id == id {
+                s.ssh_selected_id = ""
+                s.ssh_draft_host = ""
+                s.ssh_password_draft = ""
+                s.ssh_passphrase_draft = ""
+            }
+            s.pending = .SshSaveProfiles
+        }
+        // Phase 3: Studio WKWebView HTML Player, Chat Agent, Live Inspector, Vault & Mouse Paint
+        .SetSnippetQuery { value } => s.snippet_query = value,
+        .SetSnippetTitleDraft { value } => s.snippet_title_draft = value,
+        .SetSnippetCmdDraft { value } => s.snippet_cmd_draft = value,
+        .AddTerminalSnippet => {
+            let t = s.snippet_title_draft.trim()
+            let c = s.snippet_cmd_draft.trim()
+            if !t.is_empty() && !c.is_empty() {
+                let id = "custom-${s.term_rt.snippets.len() + 1}-${s.frame_now_ns}"
+                s.term_rt.snippets.push(forge_ade_blood.core.terminal.TerminalSnippet { id, title: t, command: c, category: "custom" })
+                s.snippet_title_draft = ""
+                s.snippet_cmd_draft = ""
+                s.toast_message = "Snippet saved"
+                s.toast_tone = .Success
+                s.pending = .SaveSnippets
+            }
+        }
+        .DeleteTerminalSnippet { id } => {
+            let kept: Vec<forge_ade_blood.core.terminal.TerminalSnippet> = []
+            for sn in s.term_rt.snippets {
+                if sn.id != id { kept.push(sn.clone()) }
+            }
+            s.term_rt.snippets = kept
+            s.pending = .SaveSnippets
+        }
+        other => return .Some(move other),
+    }
+    .None
+}
+
+pub fn exec_ssh_term_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal.LivePtyPool, move action: PendingAction) -> Option<PendingAction> needs { std.sys.Env, std.sys.Fs, std.sys.Process, pty.PtySys, std.os.Libc, forge_ade_blood.core.wkwebview.WkWebViewSys } {
+    let _ = ptys
+    match move action {
+        .SaveSnippets => {
+            forge_ade_blood.core.terminal.save_snippets(s.eng.data_dir, s.term_rt.snippets.view_of())
+        }
+        .SshStartTunnel => {
+            let lp_opt = forge_ade_blood.core.ssh.parse_valid_port(s.ssh_tunnel_local_draft)
+            let rp_opt = forge_ade_blood.core.ssh.parse_valid_port(s.ssh_tunnel_remote_draft)
+            if lp_opt is .Some(lp) && rp_opt is .Some(rp) {
+                let prof = forge_ade_blood.core.ssh.SshHostProfile {
+                    id: s.ssh_selected_id.clone(),
+                    label: s.ssh_draft_label.clone(),
+                    host: s.ssh_draft_host.clone(),
+                    port: forge_ade_blood.core.ssh.parse_valid_port(s.ssh_draft_port) ?? 22,
+                    username: s.ssh_draft_user.clone(),
+                    auth_method: s.ssh_draft_auth.clone(),
+                    key_path: s.ssh_draft_key.clone(),
+                    remote_path: s.ssh_draft_path.clone(),
+                }
+                let home = std.sys.Env.var("HOME") ?? ""
+                match forge_ade_blood.core.ssh.start_tunnel(s.eng.data_dir, home, prof, lp, rp) {
+                    .Ok(tun) => {
+                        let next_t: Vec<forge_ade_blood.core.ssh.SshTunnel> = []
+                        for prev in s.ssh_tunnels {
+                            if prev.local_port != lp { next_t.push(prev.clone()) }
+                        }
+                        next_t.push(tun)
+                        s.ssh_tunnels = next_t
+                        s.ssh_status_msg = "Tunnel active: 127.0.0.1:${lp} -> remote:${rp}"
+                        s.toast_message = s.ssh_status_msg.clone()
+                        s.toast_tone = .Success
+                    }
+                    .Err(e) => {
+                        s.ssh_status_msg = e.clone()
+                        s.toast_message = e
+                        s.toast_tone = .Danger
+                    }
+                }
+            } else {
+                s.ssh_status_msg = "Enter valid local & remote ports (1..65535)"
+                s.toast_message = s.ssh_status_msg.clone()
+                s.toast_tone = .Warning
+            }
+        }
+        .SshStopTunnel { local_port } => {
+            forge_ade_blood.core.ssh.stop_tunnel(s.eng.data_dir, local_port)
+            let next_t: Vec<forge_ade_blood.core.ssh.SshTunnel> = []
+            for prev in s.ssh_tunnels {
+                if prev.local_port != local_port { next_t.push(prev.clone()) }
+            }
+            s.ssh_tunnels = next_t
+            s.ssh_status_msg = "Stopped tunnel on port ${local_port}"
+            s.toast_message = s.ssh_status_msg.clone()
+            s.toast_tone = .Info
+        }
+        .RunTerminalCmd => {
+            let cmd_text = std.mem.take(mut s.term_cmd_draft)
+            if !cmd_text.trim().is_empty() {
+                if s.term_rt.tabs.is_empty() {
+                    let _ = forge_ade_blood.core.terminal.spawn_local_tab(mut s.term_rt, mut ptys, s.eng.workspace_root, s.eng.theme.dark, 24, 100, s.settings_shell)
+                }
+                let line = "${cmd_text}\r"
+                forge_ade_blood.core.terminal.write_active_pty(s.term_rt, mut ptys, std.bytes.of_str(line))
+            }
+        }
+        .TermSpawnLocal => {
+            let _ = forge_ade_blood.core.terminal.spawn_local_tab(mut s.term_rt, mut ptys, s.eng.workspace_root, s.eng.theme.dark, 24, 100, s.settings_shell)
+        }
+        .TermSpawnSsh { id } => {
+            forge_ade_blood.core.ssh.save_profiles_keychain(s.eng.data_dir, s.ssh_profiles.view_of())
+            s.eng.ssh_hosts = forge_ade_blood.core.session_loader.load_ssh_hosts(s.eng.data_dir)
+            for i in 0..s.ssh_profiles.len() {
+                if s.ssh_profiles[i].id == id {
+                    let rows = if s.term_rt.last_rows >= 12 { s.term_rt.last_rows } else { 32u64 }
+                    let cols = if s.term_rt.last_cols >= 60 { s.term_rt.last_cols } else { 120u64 }
+                    let _ = forge_ade_blood.core.terminal.spawn_ssh_tab(mut s.term_rt, mut ptys, s.eng.data_dir, s.ssh_profiles[i], s.eng.theme.dark, rows, cols)
+                    s.ssh_profiles[i].connected = true
+                    s.mode = .Agent
+                    s.agent_pane = .SshShell
+                    break
+                }
+            }
+        }
+        .TermWrite { text } => {
+            if s.term_rt.tabs.is_empty() {
+                let _ = forge_ade_blood.core.terminal.spawn_local_tab(mut s.term_rt, mut ptys, s.eng.workspace_root, s.eng.theme.dark, 24, 100, s.settings_shell)
+            }
+            forge_ade_blood.core.terminal.write_active_pty(s.term_rt, mut ptys, std.bytes.of_str(text))
+        }
+        .TermClose { index } => {
+            let was_ssh = index < s.term_rt.tabs.len() && s.term_rt.tabs[index].is_ssh
+            forge_ade_blood.core.terminal.close_pty_tab(mut s.term_rt, mut ptys, index)
+            if was_ssh && s.agent_pane == .SshShell {
+                let next_ssh: Option<u64> = .None
+                let ti = s.term_rt.tabs.len()
+                while ti > 0 {
+                    ti -= 1
+                    if s.term_rt.tabs[ti].is_ssh {
+                        next_ssh = .Some(ti)
+                        break
+                    }
+                }
+                match next_ssh {
+                    .Some(si) => s.term_rt.active_tab = si,
+                    .None => s.agent_pane = .Chat,
+                }
+            }
+        }
+        .TermScanPorts => {
+            s.term_rt.detected_ports = forge_ade_blood.core.terminal.detect_listening_ports()
+        }
+        .SshSaveProfiles => {
+            forge_ade_blood.core.ssh.save_profiles_keychain(s.eng.data_dir, s.ssh_profiles.view_of())
+            s.eng.ssh_hosts = forge_ade_blood.core.session_loader.load_ssh_hosts(s.eng.data_dir)
+        }
+        .SshConnectWs { id } => {
+            for i in 0..s.ssh_profiles.len() {
+                if s.ssh_profiles[i].id == id {
+                    let p = s.ssh_profiles[i].clone()
+                    let rp = if p.remote_path.trim().is_empty() { "/" } else { p.remote_path.trim() }
+                    let rp_norm = if rp.starts_with("/") { rp } else { "/${rp}" }
+                    let uri = "ssh://${p.id}${rp_norm}"
+                    s.eng.workspace_root = uri
+                    s.ssh_profiles[i].connected = true
+                    let has_tab = false
+                    for ti in 0..s.term_rt.tabs.len() {
+                        if s.term_rt.tabs[ti].is_ssh && s.term_rt.tabs[ti].ssh_profile_id == id {
+                            s.term_rt.active_tab = ti
+                            has_tab = true
+                            break
+                        }
+                    }
+                    if !has_tab {
+                        let rows = if s.term_rt.last_rows >= 12 { s.term_rt.last_rows } else { 32u64 }
+                        let cols = if s.term_rt.last_cols >= 60 { s.term_rt.last_cols } else { 120u64 }
+                        let _ = forge_ade_blood.core.terminal.spawn_ssh_tab(mut s.term_rt, mut ptys, s.eng.data_dir, p.clone(), s.eng.theme.dark, rows, cols)
+                    }
+                    s.mode = .Agent
+                    s.agent_pane = .SshShell
+                    s.show_right_drawer = true
+                    s.right_drawer_tab = .Files
+                    s.status_banner = "SSH SFTP workspace connected: ${p.username}@${p.host}"
+                    let home = std.sys.Env.var("HOME") ?? ""
+                    refresh_ssh_remote_files(mut s, home)
+                    break
+                }
+            }
+        }
+        .SshCheckKeyPath => {
+            if s.ssh_draft_auth == "key_file" && !s.ssh_draft_key.trim().is_empty() {
+                let home = std.sys.Env.var("HOME") ?? ""
+                s.ssh_key_missing = !forge_ade_blood.core.ssh.key_file_exists(s.ssh_draft_key, home)
+            } else {
+                s.ssh_key_missing = false
+            }
+        }
+        .OpenExternalTerminal => {
+            let _ = forge_ade_blood.core.platform.open_external_terminal(s.eng.workspace_root.clone())
+        }
+        .SshForgetHostKey => {
+            let port = forge_ade_blood.core.ssh.parse_valid_port(s.ssh_draft_port) ?? 22
+            let removed = forge_ade_blood.core.ssh.forget_host_key(s.eng.data_dir, s.ssh_draft_host, port)
+            s.ssh_test_status = if removed { "Cleared pinned host key — test connection again to re-trust." } else { "No pinned host key found for ${s.ssh_draft_host}:${port}." }
+            s.toast_message = s.ssh_test_status.clone()
+            s.toast_tone = if removed { .Success } else { .Warning }
+        }
+        .ImportSshConfig => {
+            let home = forge_ade_blood.core.platform.home_dir()
+            let cfg_path = std.path.join(home, ".ssh/config")
+            let raw = std.sys.Fs.read_text(cfg_path) catch { _ => "" }
+            if raw.trim().is_empty() {
+                s.ssh_status_msg = "No entries found in ~/.ssh/config"
+                return .None
+            }
+            let parsed = forge_ade_blood.core.ssh.parse_ssh_config_with_includes(raw, std.path.join(home, ".ssh"), home, 0)
+            let added: u64 = 0
+            for ph in parsed {
+                let exists = false
+                for prev in s.ssh_profiles {
+                    if prev.host == ph.host && prev.username == ph.username { exists = true; break }
+                }
+                if !exists {
+                    s.ssh_profiles.push(ph.clone())
+                    added += 1
+                }
+            }
+            forge_ade_blood.core.ssh.save_profiles_keychain(s.eng.data_dir, s.ssh_profiles)
+            s.ssh_status_msg = "Imported $added host(s) from ~/.ssh/config"
+            s.toast_message = s.ssh_status_msg.clone()
+            s.toast_tone = .Success
+        }
+        .PickSshKeyFile => {
+            let picked = forge_ade_blood.core.wkwebview.pick_file("Select Private SSH Key", "")
+            if !picked.trim().is_empty() {
+                s.ssh_draft_key = picked
+                s.ssh_draft_auth = "key_file"
+                s.ssh_key_missing = false
+            }
+        }
+        .SshTestProfile => {
+            let home = std.sys.Env.var("HOME") ?? ""
+            let .Some(port_n) = forge_ade_blood.core.ssh.parse_valid_port(s.ssh_draft_port) else {
+                s.ssh_test_status = "Port must be 1–65535"
+                return .None
+            }
+            let prof = forge_ade_blood.core.ssh.SshHostProfile {
+                id: "test",
+                label: s.ssh_draft_label.trim(),
+                host: s.ssh_draft_host.trim(),
+                port: port_n,
+                username: if s.ssh_draft_user.trim().is_empty() { "root" } else { s.ssh_draft_user.trim() },
+                auth_method: s.ssh_draft_auth.clone(),
+                password: s.ssh_password_draft.clone(),
+                key_path: s.ssh_draft_key.trim(),
+                key_passphrase: s.ssh_passphrase_draft.clone(),
+                remote_path: if s.ssh_draft_path.trim().is_empty() { "~" } else { s.ssh_draft_path.trim() },
+                proxy_jump: s.ssh_draft_jump.trim(),
+            }
+            let secret = if s.ssh_draft_auth == "password" { s.ssh_password_draft.clone() } else if s.ssh_draft_auth == "key_file" { s.ssh_passphrase_draft.clone() } else { "" }
+            s.ssh_test_status = forge_ade_blood.core.ssh.test_connection_with_secret(s.eng.data_dir, home, prof, secret)
+        }
+        .SshDisconnectWs => {
+            let home = std.sys.Env.var("HOME") ?? ""
+            for tun in s.ssh_tunnels {
+                forge_ade_blood.core.ssh.stop_tunnel(s.eng.data_dir, tun.local_port)
+            }
+            s.ssh_tunnels = []
+            for i in 0..s.ssh_profiles.len() {
+                if s.ssh_profiles[i].connected {
+                    forge_ade_blood.core.ssh.close_control_master(s.eng.data_dir, home, s.ssh_profiles[i])
+                }
+                s.ssh_profiles[i].connected = false
+            }
+            // Close and kill live SSH PTY handles cleanly so no orphan SSH processes remain.
+            let ti = s.term_rt.tabs.len()
+            while ti > 0 {
+                ti -= 1
+                if s.term_rt.tabs[ti].is_ssh {
+                    forge_ade_blood.core.terminal.close_pty_tab(mut s.term_rt, mut ptys, ti)
+                }
+            }
+            if s.agent_pane == .SshShell {
+                s.agent_pane = .Chat
+            }
+            if s.eng.workspace_root.starts_with("ssh://") {
+                let fallback = if !s.eng.recent_workspaces.is_empty() {
+                    let pick = ""
+                    for w in s.eng.recent_workspaces {
+                        if !w.starts_with("ssh://") { pick = w.clone(); break }
+                    }
+                    pick
+                } else { "" }
+                s.eng.switch_workspace(fallback)
+            }
+            s.toast_message = "Disconnected SSH session & closed ControlMaster"
+            s.toast_tone = .Info
+        }
+        .SshRefreshRemoteFiles => {
+            let home = std.sys.Env.var("HOME") ?? ""
+            refresh_ssh_remote_files(mut s, home)
+        }
+        .RefreshRemoteStatus => {
+            let seed = if s.remote_status.pairing_token.is_empty() { s.frame_now_ns + s.eng.workspace_root.len() + 1 } else { 0 }
+            let prev_tok = s.remote_status.pairing_token.clone()
+            s.remote_status = forge_ade_blood.core.remote.inspect_remote_status(s.eng.workspace_root, 7890, seed, s.eng.data_dir)
+            if !prev_tok.is_empty() {
+                s.remote_status.pairing_token = prev_tok
+            }
+        }
+        .StartRemoteBridge => {
+            if s.remote_status.pairing_token.is_empty() {
+                s.remote_status = forge_ade_blood.core.remote.inspect_remote_status(s.eng.workspace_root, 7890, s.frame_now_ns + 7, s.eng.data_dir)
+            }
+            match forge_ade_blood.core.remote.start_remote_bridge(s.eng.data_dir, s.eng.workspace_root, s.remote_status.port, s.remote_status.pairing_token, s.remote_status.pwa_dist_path) {
+                .Ok(_) => {
+                    s.remote_status.running = true
+                    s.remote_status.devices = forge_ade_blood.core.remote.load_paired_devices(s.eng.data_dir)
+                    s.toast_message = "Remote Bridge started on port ${s.remote_status.port}"
+                    s.toast_tone = .Success
+                }
+                .Err(e) => {
+                    s.remote_status.running = false
+                    s.toast_message = "Bridge failed: $e"
+                    s.toast_tone = .Danger
+                }
+            }
+        }
+        .RegenerateRemoteCode => {
+            let next_seed = s.frame_now_ns + s.remote_status.pairing_token.len() * 997 + 1337
+            s.remote_status.pairing_token = forge_ade_blood.core.remote.format_pairing_code(next_seed)
+            if s.remote_status.running {
+                let _ = forge_ade_blood.core.remote.start_remote_bridge(s.eng.data_dir, s.eng.workspace_root, s.remote_status.port, s.remote_status.pairing_token, s.remote_status.pwa_dist_path)
+            }
+            s.toast_message = "Rotated pairing code to ${s.remote_status.pairing_token}"
+            s.toast_tone = .Info
+        }
+        .RevokeRemoteDevice { id } => {
+            if forge_ade_blood.core.remote.revoke_paired_device(s.eng.data_dir, id.clone()) {
+                s.remote_status.devices = forge_ade_blood.core.remote.load_paired_devices(s.eng.data_dir)
+                s.toast_message = "Revoked device ${id}"
+                s.toast_tone = .Info
+            }
+        }
+        .SftpMkdir { name } => {
+            let home = std.sys.Env.var("HOME") ?? ""
+            if active_ssh_profile_and_dir(s) is .Some((sp, dir)) {
+                let target = join_remote_path(dir, name)
+                match forge_ade_blood.core.ssh.sftp_mkdir(s.eng.data_dir, home, sp, target) {
+                    .Ok(_) => {
+                        s.sftp_status_msg = "Created folder ${name}"
+                        s.toast_message = s.sftp_status_msg.clone()
+                        s.toast_tone = .Success
+                        refresh_ssh_remote_files(mut s, home)
+                    }
+                    .Err(e) => {
+                        s.sftp_status_msg = "mkdir failed: $e"
+                        s.toast_message = s.sftp_status_msg.clone()
+                        s.toast_tone = .Danger
+                    }
+                }
+            }
+        }
+        .SftpUpload => {
+            let home = std.sys.Env.var("HOME") ?? ""
+            if active_ssh_profile_and_dir(s) is .Some((sp, dir)) {
+                let local_path = forge_ade_blood.core.wkwebview.pick_file("Upload File via SFTP", "")
+                if !local_path.trim().is_empty() {
+                    let leaf = workspace_leaf(local_path.trim())
+                    let dst = join_remote_path(dir, leaf)
+                    match forge_ade_blood.core.ssh.sftp_upload(s.eng.data_dir, home, sp, local_path.trim(), dst) {
+                        .Ok(_) => {
+                            s.sftp_status_msg = "Uploaded ${leaf}"
+                            s.toast_message = s.sftp_status_msg.clone()
+                            s.toast_tone = .Success
+                            refresh_ssh_remote_files(mut s, home)
+                        }
+                        .Err(e) => {
+                            s.sftp_status_msg = "upload failed: $e"
+                            s.toast_message = s.sftp_status_msg.clone()
+                            s.toast_tone = .Danger
+                        }
+                    }
+                }
+            }
+        }
+        .SftpDownload { remote_path, name } => {
+            let home = std.sys.Env.var("HOME") ?? ""
+            if active_ssh_profile_and_dir(s) is .Some((sp, _dir)) {
+                let local_dst = forge_ade_blood.core.wkwebview.save_panel("Download Remote File via SFTP", name)
+                if !local_dst.trim().is_empty() {
+                    match forge_ade_blood.core.ssh.sftp_download(s.eng.data_dir, home, sp, remote_path, local_dst.trim()) {
+                        .Ok(_) => {
+                            s.sftp_status_msg = "Downloaded ${name}"
+                            s.toast_message = s.sftp_status_msg.clone()
+                            s.toast_tone = .Success
+                        }
+                        .Err(e) => {
+                            s.sftp_status_msg = "download failed: $e"
+                            s.toast_message = s.sftp_status_msg.clone()
+                            s.toast_tone = .Danger
+                        }
+                    }
+                }
+            }
+        }
+        .SftpDelete { remote_path } => {
+            let home = std.sys.Env.var("HOME") ?? ""
+            if active_ssh_profile_and_dir(s) is .Some((sp, _dir)) {
+                match forge_ade_blood.core.ssh.sftp_rm(s.eng.data_dir, home, sp, remote_path) {
+                    .Ok(_) => {
+                        s.sftp_status_msg = "Deleted ${workspace_leaf(remote_path)}"
+                        s.toast_message = s.sftp_status_msg.clone()
+                        s.toast_tone = .Info
+                        refresh_ssh_remote_files(mut s, home)
+                    }
+                    .Err(e) => {
+                        s.sftp_status_msg = "delete failed: $e"
+                        s.toast_message = s.sftp_status_msg.clone()
+                        s.toast_tone = .Danger
+                    }
+                }
+            }
+        }
+        other => return .Some(move other),
+    }
+    .None
+}

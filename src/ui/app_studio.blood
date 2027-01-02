@@ -1,0 +1,635 @@
+namespace forge_ade_blood.ui
+
+// Domain reducer & host pending executor: Mode Studio Canvas, Vault, Interactive Raster Paint, Pins, Motion & Export.
+
+pub fn reduce_studio_msg(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Msg> {
+    let _ = cmds
+    match move msg {
+        .SetStudioTab { tab } => s.studio_tab = tab,
+        .SetStudioViewMode { view_mode } => s.studio_view_mode = view_mode,
+        .SelectStudioAsset { index } => {
+            s.studio_selected_idx = index
+            s.studio_tab = .Canvas
+            s.pending = .LoadStudioPreview { index }
+        }
+        .SetStudioVaultFilter { filter } => s.studio_vault_filter = filter,
+        .SetStudioPromptDraft { value } => s.studio_prompt_draft = value,
+        .GenerateStudioArtifact => {
+            if !s.studio_prompt_draft.trim().is_empty() {
+                s.pending = .GenerateStudioArtifact
+            }
+        }
+        .OpenStudioExternal { path } => s.pending = .OpenStudioExternal { path },
+        .SetPaintColor { hex } => s.paint_color_hex = hex,
+        .SetPaintBrush { px } => s.paint_brush_px = px,
+        .ClearPaint => {
+            push_paint_undo(mut s)
+            s.paint_marks.clear()
+            s.paint_segments.clear()
+            s.paint_raster.clear(0x11151E, 0u8)
+            s.paint_tris.clear()
+        }
+        .StudioExportPaintSvg => s.pending = .StudioExportPaintSvg,
+        .StudioExportPaintPpm => s.pending = .StudioExportPaintPpm,
+        .SetSettingsStudioTts { value } => s.settings_studio_tts_provider = value,
+        .SetSettingsStudioVoice { value } => s.settings_studio_voice_id = value,
+        .SetSettingsStudioKey { value } => s.settings_studio_api_key = value,
+        .SetSettingsStudioImgProvider { value } => s.settings_studio_img_provider = value,
+        .SetSettingsStudioImgModel { value } => s.settings_studio_img_model = value,
+        .SetSettingsStudioImgKey { value } => s.settings_studio_img_key = value,
+        .SetSettingsStudioVidProvider { value } => s.settings_studio_vid_provider = value,
+        .SetSettingsStudioVidModel { value } => s.settings_studio_vid_model = value,
+        .SetSettingsStudioVidKey { value } => s.settings_studio_vid_key = value,
+        .StudioToggleStar { index } => s.pending = .StudioToggleStar { index },
+        .StudioDeleteAsset { index } => s.pending = .StudioDeleteAsset { index },
+        .StudioSetRenameDraft { value } => s.studio_rename_draft = value,
+        .StudioRenameAsset => {
+            if !s.studio_rename_draft.trim().is_empty() {
+                s.pending = .StudioRenameAsset { index: s.studio_selected_idx, title: s.studio_rename_draft.trim() }
+            }
+        }
+        .StudioSetTagsDraft { value } => s.studio_tags_draft = value,
+        .StudioSaveTags => s.pending = .StudioSetTags { index: s.studio_selected_idx, csv_tags: s.studio_tags_draft.clone() },
+        .StudioRestoreVersion { ver } => s.pending = .StudioRestoreVersion { index: s.studio_selected_idx, ver },
+        .StudioSetNewTitleDraft { value } => s.studio_new_title_draft = value,
+        .StudioSetNewKindDraft { kind } => s.studio_new_kind_draft = kind,
+        .StudioCreateArtifact => {
+            let t = s.studio_new_title_draft.trim()
+            if !t.is_empty() {
+                s.pending = .StudioCreateArtifact { title: t, kind: s.studio_new_kind_draft.clone() }
+                s.active_modal = .None
+            }
+        }
+        .StudioExportToRepo => {
+            s.pending = .StudioExportToRepo { index: s.studio_selected_idx }
+            s.active_modal = .None
+        }
+        .StudioAttachToBoard => {
+            if s.studio_selected_idx < s.eng.studio.assets.len() {
+                let a = s.eng.studio.assets[s.studio_selected_idx]
+                let _ = s.eng.board.add_task("Review Studio artifact: ${a.name} (${a.path})", "todo", "medium", s.eng.workspace_root)
+                s.toast_message = "Added board task for ${a.name}"
+                s.toast_tone = .Success
+                s.active_modal = .None
+            }
+        }
+        .StudioExportAssetHtml { index } => s.pending = .StudioExportAssetHtml { index },
+        .SaveStudioSettings => {
+            s.pending = .SaveStudioSettings
+        }
+        .SetStudioVaultSort { sort } => s.studio_vault_sort = sort,
+        .SetPaintTool { tool } => {
+            s.paint_tool = tool.clone()
+            s.paint_eraser_mode = tool == "eraser"
+        }
+        .PaintDuplicateLayer { index } => {
+            if index < s.paint_layers.layers.len() {
+                let src = s.paint_layers.layers[index]
+                let nid = "layer-${s.paint_layers.layers.len() + 1}"
+                s.paint_layers.layers.push(forge_ade_blood.core.paint_layers.PaintLayer {
+                    id: nid.clone(),
+                    name: "${src.name} copy",
+                    visible: src.visible,
+                    opacity: src.opacity,
+                    locked: false,
+                })
+                s.paint_layers.active_id = nid
+            }
+        }
+        .PaintMergeDownLayer { index } => {
+            if index > 0 && index < s.paint_layers.layers.len() {
+                let next_segs: Vec<PaintSegment> = []
+                for sg in s.paint_segments {
+                    let li = if sg.layer_idx == index { index - 1 } else if sg.layer_idx > index { sg.layer_idx - 1 } else { sg.layer_idx }
+                    next_segs.push(PaintSegment { x0: sg.x0, y0: sg.y0, x1: sg.x1, y1: sg.y1, color_hex: sg.color_hex, radius: sg.radius, layer_idx: li, stroke_id: sg.stroke_id, is_eraser: sg.is_eraser })
+                }
+                s.paint_segments = next_segs
+                let next_ls: Vec<forge_ade_blood.core.paint_layers.PaintLayer> = []
+                for k in 0..s.paint_layers.layers.len() {
+                    if k != index { next_ls.push(s.paint_layers.layers[k].clone()) }
+                }
+                s.paint_layers.layers = next_ls
+                s.paint_layers.active_id = s.paint_layers.layers[index - 1].id.clone()
+            }
+        }
+        .PaintClearLayer { index } => {
+            let next_segs: Vec<PaintSegment> = []
+            for sg in s.paint_segments {
+                if sg.layer_idx != index { next_segs.push(sg) }
+            }
+            s.paint_segments = next_segs
+        }
+        .PaintDeleteLayer { index } => {
+            if s.paint_layers.layers.len() > 1 && index < s.paint_layers.layers.len() {
+                let next_segs: Vec<PaintSegment> = []
+                for sg in s.paint_segments {
+                    if sg.layer_idx == index { continue }
+                    let li = if sg.layer_idx > index { sg.layer_idx - 1 } else { sg.layer_idx }
+                    next_segs.push(PaintSegment { x0: sg.x0, y0: sg.y0, x1: sg.x1, y1: sg.y1, color_hex: sg.color_hex, radius: sg.radius, layer_idx: li, stroke_id: sg.stroke_id, is_eraser: sg.is_eraser })
+                }
+                s.paint_segments = next_segs
+                let next_ls: Vec<forge_ade_blood.core.paint_layers.PaintLayer> = []
+                for k in 0..s.paint_layers.layers.len() {
+                    if k != index { next_ls.push(s.paint_layers.layers[k].clone()) }
+                }
+                s.paint_layers.layers = next_ls
+                s.paint_layers.active_id = s.paint_layers.layers[0].id.clone()
+            }
+        }
+        .StudioWebViewReload => s.studio_pending_reload = true,
+        .StudioToggleInspector => s.studio_show_inspector = !s.studio_show_inspector,
+        .StudioToggleFilmstrip => s.studio_show_filmstrip = !s.studio_show_filmstrip,
+        .StudioToggleMat => s.studio_light_mat = !s.studio_light_mat,
+        .StudioTogglePinMode => s.studio_pin_mode = !s.studio_pin_mode,
+        .StudioSetPinDraft { value } => s.studio_pin_draft = value,
+        .StudioAddPin => {
+            let note = s.studio_pin_draft.trim()
+            if !note.is_empty() {
+                s.studio_pins.push(note)
+                s.studio_pin_draft = ""
+            }
+        }
+        .StudioRemovePin { index } => {
+            if index < s.studio_pins.len() {
+                let next_p: Vec<str> = []
+                for pi in 0..s.studio_pins.len() {
+                    if pi != index { next_p.push(s.studio_pins[pi].clone()) }
+                }
+                s.studio_pins = next_p
+            }
+        }
+        .StudioTogglePresent => s.studio_present_mode = !s.studio_present_mode,
+        .StudioCycleAspect => {
+            s.studio_aspect = if s.studio_aspect == "Responsive" {
+                "16:9"
+            } else if s.studio_aspect == "16:9" {
+                "9:16"
+            } else if s.studio_aspect == "9:16" {
+                "1:1"
+            } else {
+                "Responsive"
+            }
+        }
+        .StudioSlideStep { delta } => {
+            if delta < 0 && s.studio_slide_idx > 0 {
+                s.studio_slide_idx -= 1
+            } else if delta > 0 {
+                s.studio_slide_idx += 1
+            }
+            s.studio_pending_js = "window.forgeStudio && window.forgeStudio.setSlide(${s.studio_slide_idx});"
+        }
+        .StudioToggleMotionPlay => {
+            s.studio_motion_playing = !s.studio_motion_playing
+            let js_cmd = if s.studio_motion_playing {
+                "window.forgeStudio && window.forgeStudio.__applyParam('playing', true);"
+            } else {
+                "window.forgeStudio && window.forgeStudio.__applyParam('playing', false);"
+            }
+            s.studio_pending_js = js_cmd
+        }
+        .StudioMotionSeek { secs } => {
+            s.studio_motion_time_sec = if secs < 0.0 { 0.0 } else { secs }
+            s.studio_pending_js = "window.forgeStudio && window.forgeStudio.seek(${s.studio_motion_time_sec});"
+        }
+        .StudioRunMotionLint => {
+            let warns = forge_ade_blood.core.studio.lint_motion_determinism(s.studio_source_text)
+            if warns.is_empty() {
+                s.studio_lint_summary = "✓ Deterministic motion check passed (0 warnings)"
+            } else {
+                s.studio_lint_summary = "⚠ ${warns.len()} determinism warning(s): ${warns[0]}"
+            }
+        }
+        .StudioToggleWireframe => {
+            s.studio_wireframe = !s.studio_wireframe
+            let wf = if s.studio_wireframe { "true" } else { "false" }
+            s.studio_pending_js = "window.forgeStudio && window.forgeStudio.__applyParam('wireframe', ${wf});"
+        }
+        .StudioEvalJs { js } => s.studio_pending_js = js,
+        .StudioSetParam { key, value } => {
+            let kind = "string"
+            for i in 0..s.studio_params.len() {
+                if s.studio_params[i].key == key {
+                    s.studio_params[i].value = value.clone()
+                    kind = s.studio_params[i].kind.clone()
+                    break
+                }
+            }
+            s.studio_pending_js = forge_ade_blood.core.studio.build_param_change_js(key, kind, value)
+        }
+        .StudioClearChat => {
+            s.studio_chat_messages = []
+            s.studio_pins = []
+        }
+        .StudioSendToAgent => {
+            if s.studio_selected_idx < s.eng.studio.assets.len() {
+                let a = s.eng.studio.assets[s.studio_selected_idx]
+                s.prompt_draft = "Inspect Studio artifact `@artifact:${a.name}@v${a.version}` (${a.path}): "
+                s.mode = .Agent
+                s.agent_pane = .Chat
+            }
+        }
+        .StudioSetVaultSearch { value } => s.studio_vault_search = value,
+        .StudioToggleVaultList => s.studio_vault_list = !s.studio_vault_list,
+        .PaintSetEraser { enabled } => s.paint_eraser_mode = enabled,
+        .PaintToggleSymmetry => s.paint_symmetry_x = !s.paint_symmetry_x,
+        .PaintUndo => {
+            if !s.paint_undo_stack.is_empty() {
+                let last_i = s.paint_undo_stack.len() - 1
+                let prev_px = s.paint_undo_stack[last_i].clone()
+                let _ = try s.paint_undo_stack.pop()
+                s.paint_redo_stack.push(s.paint_raster.pixels.clone())
+                s.paint_raster.pixels = prev_px
+                s.paint_tris = build_raster_tris(s.paint_raster, 640.0, 440.0)
+            }
+            if !s.paint_segments.is_empty() {
+                let last_sid = s.paint_segments[s.paint_segments.len() - 1].stroke_id
+                while !s.paint_segments.is_empty() && s.paint_segments[s.paint_segments.len() - 1].stroke_id == last_sid {
+                    let _ = try s.paint_segments.pop()
+                }
+            }
+        }
+        .PaintRedo => {
+            if !s.paint_redo_stack.is_empty() {
+                let last_i = s.paint_redo_stack.len() - 1
+                let next_px = s.paint_redo_stack[last_i].clone()
+                let _ = try s.paint_redo_stack.pop()
+                s.paint_undo_stack.push(s.paint_raster.pixels.clone())
+                s.paint_raster.pixels = next_px
+                s.paint_tris = build_raster_tris(s.paint_raster, 640.0, 440.0)
+            }
+        }
+        .PaintToggleChecker => s.paint_checker = !s.paint_checker,
+        .PaintPointerDown { x, y } => {
+            let act_idx: u64 = 0
+            let is_locked = false
+            for li in 0..s.paint_layers.layers.len() {
+                if s.paint_layers.layers[li].id == s.paint_layers.active_id {
+                    act_idx = li
+                    is_locked = s.paint_layers.layers[li].locked
+                    break
+                }
+            }
+            if is_locked {
+                s.toast_message = "Active layer is locked"
+                s.toast_tone = .Warning
+                return .None
+            }
+            let rx_f = (x / 640.0) * s.paint_raster.width.to_f32()
+            let ry_f = (y / 440.0) * s.paint_raster.height.to_f32()
+            let rx = if rx_f < 0.0 { 0u64 } else if rx_f >= s.paint_raster.width.to_f32() { s.paint_raster.width - 1 } else { rx_f.to_u64() }
+            let ry = if ry_f < 0.0 { 0u64 } else if ry_f >= s.paint_raster.height.to_f32() { s.paint_raster.height - 1 } else { ry_f.to_u64() }
+            if s.paint_tool == "eyedropper" {
+                let (rgb, a) = s.paint_raster.sample_pixel(rx, ry)
+                if a > 0u8 {
+                    s.paint_color_hex = rgb
+                    s.toast_message = "Picked ${forge_ade_blood.ui.kit.hex_css(rgb)}"
+                    s.toast_tone = .Info
+                } else {
+                    s.toast_message = "Sampled transparent pixel"
+                    s.toast_tone = .Info
+                }
+                s.paint_tool = "brush"
+                return .None
+            }
+            push_paint_undo(mut s)
+            if s.paint_tool == "fill" {
+                let filled = s.paint_raster.flood_fill(rx, ry, s.paint_color_hex, 255u8)
+                s.paint_tris = build_raster_tris(s.paint_raster, 640.0, 440.0)
+                s.toast_message = "Filled ${filled} px"
+                s.toast_tone = .Info
+                return .None
+            }
+            s.paint_pointer_down = true
+            s.paint_stroke_seq += 1
+            s.paint_last_x = x
+            s.paint_last_y = y
+            let eff_tool = if s.paint_eraser_mode || s.paint_tool == "eraser" { "eraser" } else if s.paint_tool == "airbrush" { "airbrush" } else { "brush" }
+            let r_rad: i64 = if s.paint_brush_px <= 3.0 { 1 } else { (s.paint_brush_px / 4.0 + 0.5).to_i64() }
+            s.paint_raster.draw_line(rx.to_i64(), ry.to_i64(), rx.to_i64(), ry.to_i64(), r_rad, s.paint_color_hex, eff_tool)
+            if s.paint_symmetry_x {
+                let mx_i = (s.paint_raster.width.to_i64() - 1) - rx.to_i64()
+                s.paint_raster.draw_line(mx_i, ry.to_i64(), mx_i, ry.to_i64(), r_rad, s.paint_color_hex, eff_tool)
+            }
+            s.paint_tris = build_raster_tris(s.paint_raster, 640.0, 440.0)
+            let rad = if eff_tool == "airbrush" { s.paint_brush_px * 2.0 } else { s.paint_brush_px }
+            let col = if eff_tool == "eraser" { 0x11151E } else { s.paint_color_hex }
+            s.paint_segments.push(PaintSegment { x0: x, y0: y, x1: x + 0.8, y1: y + 0.8, color_hex: col, radius: rad, layer_idx: act_idx, stroke_id: s.paint_stroke_seq, is_eraser: eff_tool == "eraser" })
+            if s.paint_symmetry_x {
+                let mx = 640.0 - x
+                s.paint_segments.push(PaintSegment { x0: mx, y0: y, x1: mx - 0.8, y1: y + 0.8, color_hex: col, radius: rad, layer_idx: act_idx, stroke_id: s.paint_stroke_seq, is_eraser: eff_tool == "eraser" })
+            }
+        }
+        .PaintPointerMove { x, y } => {
+            if s.paint_pointer_down {
+                let act_idx: u64 = 0
+                let is_locked = false
+                for li in 0..s.paint_layers.layers.len() {
+                    if s.paint_layers.layers[li].id == s.paint_layers.active_id {
+                        act_idx = li
+                        is_locked = s.paint_layers.layers[li].locked
+                        break
+                    }
+                }
+                if is_locked { return .None }
+                let eff_tool = if s.paint_eraser_mode || s.paint_tool == "eraser" { "eraser" } else if s.paint_tool == "airbrush" { "airbrush" } else { "brush" }
+                let r_rad: i64 = if s.paint_brush_px <= 3.0 { 1 } else { (s.paint_brush_px / 4.0 + 0.5).to_i64() }
+                let x0i = ((s.paint_last_x / 640.0) * s.paint_raster.width.to_f32()).to_i64()
+                let y0i = ((s.paint_last_y / 440.0) * s.paint_raster.height.to_f32()).to_i64()
+                let x1i = ((x / 640.0) * s.paint_raster.width.to_f32()).to_i64()
+                let y1i = ((y / 440.0) * s.paint_raster.height.to_f32()).to_i64()
+                s.paint_raster.draw_line(x0i, y0i, x1i, y1i, r_rad, s.paint_color_hex, eff_tool)
+                if s.paint_symmetry_x {
+                    let mw = s.paint_raster.width.to_i64() - 1
+                    s.paint_raster.draw_line(mw - x0i, y0i, mw - x1i, y1i, r_rad, s.paint_color_hex, eff_tool)
+                }
+                s.paint_tris = build_raster_tris(s.paint_raster, 640.0, 440.0)
+                let rad = if eff_tool == "airbrush" { s.paint_brush_px * 2.0 } else { s.paint_brush_px }
+                let col = if eff_tool == "eraser" { 0x11151E } else { s.paint_color_hex }
+                s.paint_segments.push(PaintSegment { x0: s.paint_last_x, y0: s.paint_last_y, x1: x, y1: y, color_hex: col, radius: rad, layer_idx: act_idx, stroke_id: s.paint_stroke_seq, is_eraser: eff_tool == "eraser" })
+                if s.paint_symmetry_x {
+                    s.paint_segments.push(PaintSegment { x0: 640.0 - s.paint_last_x, y0: s.paint_last_y, x1: 640.0 - x, y1: y, color_hex: col, radius: rad, layer_idx: act_idx, stroke_id: s.paint_stroke_seq, is_eraser: eff_tool == "eraser" })
+                }
+                s.paint_last_x = x
+                s.paint_last_y = y
+            }
+        }
+        .PaintPointerUp => s.paint_pointer_down = false,
+        .PaintAddLayer => {
+            let n = s.paint_layers.layers.len() + 1
+            let _ = s.paint_layers.add_layer("Layer $n")
+        }
+        .PaintSelectLayer { index } => {
+            if index < s.paint_layers.layers.len() {
+                s.paint_layers.active_id = s.paint_layers.layers[index].id.clone()
+            }
+        }
+        .PaintToggleLayerVis { index } => {
+            if index < s.paint_layers.layers.len() {
+                let lid = s.paint_layers.layers[index].id.clone()
+                s.paint_layers.toggle_visible(lid)
+            }
+        }
+        .PaintToggleLayerLock { index } => {
+            if index < s.paint_layers.layers.len() {
+                let lid = s.paint_layers.layers[index].id.clone()
+                s.paint_layers.toggle_locked(lid)
+            }
+        }
+        .PaintAdjustLayerOpacity { index, delta } => {
+            if index < s.paint_layers.layers.len() {
+                let lid = s.paint_layers.layers[index].id.clone()
+                let cur = s.paint_layers.layers[index].opacity
+                s.paint_layers.set_opacity(lid, cur + delta)
+            }
+        }
+        // Phase 4: Editor Pane Handlers
+        other => return .Some(move other),
+    }
+    .None
+}
+
+pub fn exec_studio_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal.LivePtyPool, move action: PendingAction) -> Option<PendingAction> needs { std.sys.Env, std.sys.Fs, std.sys.Process, pty.PtySys, std.os.Libc, forge_ade_blood.core.wkwebview.WkWebViewSys } {
+    let _ = ptys
+    match move action {
+        .SaveStudioSettings => {
+            s.eng.studio.save_media_settings(
+                s.settings_studio_img_provider,
+                s.settings_studio_img_model,
+                s.settings_studio_img_key,
+                s.settings_studio_vid_provider,
+                s.settings_studio_vid_model,
+                s.settings_studio_vid_key,
+                s.settings_studio_tts_provider,
+                s.settings_studio_voice_id,
+                s.settings_studio_api_key,
+            ) catch {
+                e => {
+                    s.toast_message = "Failed to save Studio settings: $e"
+                    s.toast_tone = .Danger
+                    return .None
+                }
+            }
+            s.toast_message = "Studio media settings saved"
+            s.toast_tone = .Success
+        }
+        .StudioToggleStar { index } => {
+            s.eng.studio.toggle_star_asset(index)
+            if index < s.eng.studio.assets.len() {
+                let lbl = if s.eng.studio.assets[index].starred { "Starred" } else { "Unstarred" }
+                s.toast_message = "${lbl}: ${s.eng.studio.assets[index].name}"
+                s.toast_tone = .Info
+            }
+        }
+        .StudioDeleteAsset { index } => {
+            if s.eng.studio.delete_asset(index) {
+                if s.studio_selected_idx >= s.eng.studio.assets.len() && !s.eng.studio.assets.is_empty() {
+                    s.studio_selected_idx = s.eng.studio.assets.len() - 1
+                } else if s.eng.studio.assets.is_empty() {
+                    s.studio_selected_idx = 0
+                }
+                s.toast_message = "Deleted Studio artifact"
+                s.toast_tone = .Success
+            }
+        }
+        .LoadStudioPreview { index } => {
+            s.studio_preview_tris.clear()
+            s.studio_source_text = ""
+            s.studio_versions = []
+            if index < s.eng.studio.assets.len() {
+                let a = s.eng.studio.assets[index].clone()
+                s.studio_rename_draft = a.name.clone()
+                let tcsv = ""
+                for ti in 0..a.tags.len() {
+                    if ti > 0 { tcsv.push(", ") }
+                    tcsv.push(a.tags[ti].clone())
+                }
+                s.studio_tags_draft = tcsv
+                if !a.bundle_dir.is_empty() {
+                    s.studio_versions = forge_ade_blood.core.studio.list_asset_versions(a.bundle_dir)
+                }
+                if forge_ade_blood.core.studio.is_image_asset(a.kind, a.name) {
+                    if forge_ade_blood.core.studio.decode_image_preview(a.path, 320) is .Some(img) {
+                        s.studio_preview_w = img.w
+                        s.studio_preview_h = img.h
+                        s.studio_preview_tris = build_image_tris(img, 480.0, 270.0)
+                    }
+                } else {
+                    let raw = std.sys.Fs.read_text(a.path) catch { _ => "" }
+                    s.studio_source_text = raw
+                }
+            }
+        }
+        .OpenStudioExternal { path } => {
+            let _ = forge_ade_blood.core.platform.open_external(path)
+        }
+        .GenerateStudioArtifact => {
+            let raw_prompt = std.mem.take(mut s.studio_prompt_draft)
+            if !raw_prompt.trim().is_empty() {
+                s.studio_chat_messages.push(("user", raw_prompt.clone()))
+                s.studio_generating = true
+                let cur_name = if s.studio_selected_idx < s.eng.studio.assets.len() { s.eng.studio.assets[s.studio_selected_idx].name.clone() } else { "canvas" }
+                let cur_kind = if s.studio_selected_idx < s.eng.studio.assets.len() { s.eng.studio.assets[s.studio_selected_idx].kind.clone() } else { "HTML" }
+                let intent = forge_ade_blood.core.studio.detect_studio_intent(raw_prompt)
+                let decorated = forge_ade_blood.core.studio.decorate_studio_prompt(raw_prompt, cur_name, cur_kind, s.studio_pins.view_of())
+                let sys = "You are ForgeADE Studio AI Co-Creator. Build crisp, self-contained HTML5 Slides, GSAP Motion scenes, or Three.js 3D experiences with window.forgeStudio bridge support."
+                if s.eng.rakit.llm.active_profile() is .Some(prof) {
+                    let msgs: Vec<forge_ade_blood.rakit.llm.LLMMessage> = [
+                        forge_ade_blood.rakit.llm.LLMMessage { role: "system", content: sys },
+                        forge_ade_blood.rakit.llm.LLMMessage { role: "user", content: decorated },
+                    ]
+                    s.eng.rakit.llm.start_stream_keyed("studio_gen", prof, s.eng.rakit.llm.active_model(), msgs, 4096) catch {
+                        e => {
+                            s.studio_generating = false
+                            s.studio_chat_messages.push(("assistant", "Studio generation error: ${forge_ade_blood.rakit.llm.format_llm_error(e)}"))
+                            return .None
+                        }
+                    }
+                    s.studio_stream_intent = intent
+                    s.studio_stream_active = true
+                } else {
+                    s.studio_generating = false
+                    s.studio_chat_messages.push(("assistant", "Configure an active LLM provider in Settings to generate live Studio artifacts."))
+                }
+            }
+        }
+        .StudioRenameAsset { index, title } => {
+            if s.eng.studio.rename_asset(index, title) {
+                s.toast_message = "Renamed artifact to ${title}"
+                s.toast_tone = .Success
+            }
+        }
+        .StudioSetTags { index, csv_tags } => {
+            if s.eng.studio.set_asset_tags(index, csv_tags) {
+                s.toast_message = "Updated artifact tags"
+                s.toast_tone = .Success
+            }
+        }
+        .StudioRestoreVersion { index, ver } => {
+            if s.eng.studio.restore_asset_version(index, ver) {
+                if index < s.eng.studio.assets.len() {
+                    s.studio_source_text = std.sys.Fs.read_text(s.eng.studio.assets[index].path) catch { _ => "" }
+                }
+                s.studio_pending_reload = true
+                s.toast_message = "Restored version v${ver}"
+                s.toast_tone = .Success
+            }
+        }
+        .StudioCreateArtifact { title, kind } => {
+            let slug_low = forge_ade_blood.rakit.permission.to_lower_ascii(title.trim()).replace(" ", "-")
+            let html = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>${title}</title><style>body{margin:0;background:#0d1117;color:#e6edf3;font-family:system-ui,sans-serif;display:grid;place-items:center;height:100vh}h1{font-size:2rem;letter-spacing:-0.02em}</style></head><body><h1>${title}</h1></body></html>"
+            let out_p = forge_ade_blood.core.studio.save_bundle_html(s.eng.data_dir, slug_low, kind, html)
+            s.eng.studio.load()
+            s.studio_new_title_draft = ""
+            for ai in 0..s.eng.studio.assets.len() {
+                if s.eng.studio.assets[ai].path == out_p {
+                    let _ = s.eng.studio.rename_asset(ai, title)
+                    s.studio_selected_idx = ai
+                    break
+                }
+            }
+            s.studio_tab = .Canvas
+            s.toast_message = "Created ${title}"
+            s.toast_tone = .Success
+        }
+        .StudioExportToRepo { index } => {
+            if index < s.eng.studio.assets.len() && !s.eng.workspace_root.is_empty() {
+                let a = s.eng.studio.assets[index]
+                let dst_dir = std.path.join(s.eng.workspace_root, ".forge/studio")
+                let _ = std.sys.Fs.make_dir_all(dst_dir) catch { _ => {} }
+                let leaf = workspace_leaf(a.name).replace(" ", "-")
+                let fname = if leaf.ends_with(".html") { leaf } else { "${leaf}.html" }
+                let dst = std.path.join(dst_dir, fname)
+                let body = std.sys.Fs.read_text(a.path) catch { _ => "" }
+                if !body.is_empty() {
+                    match forge_ade_blood.core.fsutil.write_text_atomic(dst.clone(), body) {
+                        .Ok(_) => { s.toast_message = "Copied to ${dst}"; s.toast_tone = .Success }
+                        .Err(e) => { s.toast_message = "Copy failed: $e"; s.toast_tone = .Danger }
+                    }
+                }
+            }
+        }
+        .StudioExportAssetHtml { index } => {
+            if index < s.eng.studio.assets.len() {
+                let a = s.eng.studio.assets[index]
+                let def_name = workspace_leaf(a.path)
+                let dst = forge_ade_blood.core.wkwebview.save_panel("Export Studio Artifact", def_name)
+                if !dst.trim().is_empty() {
+                    let body = std.sys.Fs.read_text(a.path) catch { _ => "" }
+                    if !body.is_empty() {
+                        match forge_ade_blood.core.fsutil.write_text_atomic(dst.trim(), body) {
+                            .Ok(_) => { s.toast_message = "Exported ${def_name}"; s.toast_tone = .Success }
+                            .Err(e) => { s.toast_message = "Export failed: $e"; s.toast_tone = .Danger }
+                        }
+                    } else {
+                        s.toast_message = "Could not read artifact file"
+                        s.toast_tone = .Warning
+                    }
+                }
+            }
+        }
+        .StudioExportPaintPpm => {
+            let out_path = forge_ade_blood.core.wkwebview.save_panel("Export Paint Canvas as PPM", "forge-paint.ppm")
+            if !out_path.trim().is_empty() {
+                let ppm = s.paint_raster.encode_ppm(0x11151E)
+                let ok_w = true
+                std.sys.write_text(out_path.trim(), ppm) catch {
+                    e => {
+                        ok_w = false
+                        s.toast_message = "Export failed: $e"
+                        s.toast_tone = .Danger
+                    }
+                }
+                if ok_w {
+                    s.toast_message = "Exported raster PPM to ${out_path.trim()}"
+                    s.toast_tone = .Success
+                }
+            }
+        }
+        .StudioExportPaintSvg => {
+            let out_path = forge_ade_blood.core.wkwebview.save_panel("Export Paint Canvas as SVG", "forge-paint.svg")
+            if !out_path.trim().is_empty() {
+                let defs = "<defs>\n"
+                let body = ""
+                let exported_segs: u64 = 0
+                for li in 0..s.paint_layers.layers.len() {
+                    let lyr = s.paint_layers.layers[li]
+                    if !lyr.visible || lyr.opacity <= 0.0 { continue }
+                    let has_erase = false
+                    let mask_lines = ""
+                    let draw_lines = ""
+                    for seg in s.paint_segments {
+                        if seg.layer_idx != li { continue }
+                        if seg.is_eraser {
+                            has_erase = true
+                            mask_lines.push("<line x1=\"${seg.x0}\" y1=\"${seg.y0}\" x2=\"${seg.x1}\" y2=\"${seg.y1}\" stroke=\"#000000\" stroke-width=\"${seg.radius}\" stroke-linecap=\"round\"/>\n")
+                        } else {
+                            let col = forge_ade_blood.ui.kit.hex_css(seg.color_hex)
+                            draw_lines.push("<line x1=\"${seg.x0}\" y1=\"${seg.y0}\" x2=\"${seg.x1}\" y2=\"${seg.y1}\" stroke=\"${col}\" stroke-width=\"${seg.radius}\" stroke-linecap=\"round\"/>\n")
+                            exported_segs += 1
+                        }
+                    }
+                    if draw_lines.is_empty() { continue }
+                    if has_erase {
+                        defs.push("<mask id=\"em-${li}\"><rect width=\"640\" height=\"440\" fill=\"#FFFFFF\"/>\n${mask_lines}</mask>\n")
+                        body.push("<g opacity=\"${lyr.opacity}\" mask=\"url(#em-${li})\">\n${draw_lines}</g>\n")
+                    } else {
+                        body.push("<g opacity=\"${lyr.opacity}\">\n${draw_lines}</g>\n")
+                    }
+                }
+                defs.push("</defs>\n")
+                let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"640\" height=\"440\" viewBox=\"0 0 640 440\">\n${defs}${body}</svg>\n"
+                std.sys.write_text(out_path.trim(), svg) catch {
+                    e => {
+                        s.toast_message = "SVG export failed: $e"
+                        s.toast_tone = .Danger
+                        return .None
+                    }
+                }
+                s.toast_message = "Exported layered SVG (${exported_segs} strokes)"
+                s.toast_tone = .Success
+            }
+        }
+        other => return .Some(move other),
+    }
+    .None
+}

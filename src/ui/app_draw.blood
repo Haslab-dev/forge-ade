@@ -1,0 +1,494 @@
+namespace forge_ade_blood.ui
+
+// Root desktop frame layout, overlays, shortcuts, and test harness entrypoints.
+
+pub fn draw_app_test(s: AppState, mut v: ui.View<Msg>) {
+    draw_app(ui.app.MAIN, s, mut v)
+}
+
+pub fn update_app_test(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    let c = move cmds
+    update_state(mut s, move msg, mut c)
+    move c
+}
+
+pub fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
+    let pal = s.eng.theme.colors()
+    let c_canvas = forge_ade_blood.core.theme.rgb(pal.canvas)
+    let c_rail = forge_ade_blood.core.theme.rgb(pal.rail)
+    let c_toolbar = forge_ade_blood.core.theme.rgb(pal.toolbar)
+    let c_border = forge_ade_blood.core.theme.rgb(pal.border)
+    let c_border_sub = forge_ade_blood.core.theme.rgb(pal.border_subtle)
+    let c_text = forge_ade_blood.core.theme.rgb(pal.text)
+    let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
+    let c_accent = forge_ade_blood.core.theme.rgb(pal.accent)
+    let c_accent_bg = forge_ade_blood.core.theme.rgb(pal.accent_bg)
+    let c_ok = forge_ade_blood.core.theme.rgb(pal.ok)
+    let c_warn = forge_ade_blood.core.theme.rgb(pal.warn)
+    let c_danger = forge_ade_blood.core.theme.rgb(pal.danger)
+
+    if s.mode == .Settings {
+        draw_settings_surface(s, mut v, pal)
+        if s.tooltip.active {
+            forge_ade_blood.ui.kit.draw_tooltip_overlay(mut v, s.tooltip, s.kit_theme(), s.frame_now_ns)
+        }
+        return
+    }
+
+    let kt_root = s.kit_theme()
+    let st_root = v.style(ui.Style { bg: .Some(if kt_root.glass_enabled { kt_root.canvas } else { c_canvas }), color: .Some(c_text) })
+    let st_rail = v.style(ui.Style { bg: .Some(if kt_root.glass_enabled { kt_root.rail } else { c_rail }) })
+    let st_divider_v = v.style(ui.Style { bg: .Some(pal.c_border_subtle()) })
+    let st_divider_h = v.style(ui.Style { bg: .Some(pal.c_border()) })
+    let st_topbar = v.style(ui.Style { bg: .Some(if kt_root.glass_enabled { kt_root.toolbar } else { c_toolbar }), pad: ui.Insets { left: 12.0, top: 0.0, right: 16.0, bottom: 0.0, specified: true } })
+    let st_brand = v.style(ui.Style { color: .Some(c_text), font: kt_root.font(13.0, .Regular) })
+    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: kt_root.font(10.8, .Regular) })
+
+    let q_pct = s.eng.accounts.active_5h_pct()
+    let q_col = if q_pct < 25 { c_danger } else if q_pct < 50 { c_warn } else { c_ok }
+
+    v.stack("win-stack", ui.Box { w: .Fill, h: .Fill, style: st_root }) { mut v =>
+        // Global keyboard shortcuts (Cmd+1..5 modes, Cmd+B sidebar, Cmd+N new chat, Cmd+, settings)
+        v.key(ui.KeyIn.Char { ch: 49u32 }, ui.Mods { cmd: true }, Msg.SetMode { mode: .Agent })
+        v.key(ui.KeyIn.Char { ch: 50u32 }, ui.Mods { cmd: true }, Msg.SetMode { mode: .Bots })
+        v.key(ui.KeyIn.Char { ch: 51u32 }, ui.Mods { cmd: true }, Msg.SetMode { mode: .Board })
+        v.key(ui.KeyIn.Char { ch: 52u32 }, ui.Mods { cmd: true }, Msg.SetMode { mode: .Editor })
+        v.key(ui.KeyIn.Char { ch: 53u32 }, ui.Mods { cmd: true }, Msg.SetMode { mode: .Studio })
+        v.key(ui.KeyIn.Char { ch: 98u32 }, ui.Mods { cmd: true }, Msg.ToggleSidebar)
+        v.key(ui.KeyIn.Char { ch: 110u32 }, ui.Mods { cmd: true }, Msg.NewSession { persona_id: "orchestrator" })
+        v.key(ui.KeyIn.Char { ch: 44u32 }, ui.Mods { cmd: true }, Msg.SetMode { mode: .Settings })
+        v.key(ui.KeyIn.Char { ch: 107u32 }, ui.Mods { cmd: true }, Msg.OpenModal { modal: .CommandPalette })
+        v.key(ui.KeyIn.Char { ch: 112u32 }, ui.Mods { cmd: true }, Msg.OpenModal { modal: .CommandPalette })
+        v.key(ui.KeyIn.Char { ch: 112u32 }, ui.Mods { cmd: true, shift: true }, Msg.OpenModal { modal: .CommandPalette })
+        v.key(ui.KeyIn.Char { ch: 101u32 }, ui.Mods { cmd: true }, Msg.OpenModal { modal: .SessionFinder })
+        v.key(ui.KeyIn.Char { ch: 47u32 }, ui.Mods { cmd: true }, Msg.OpenModal { modal: .Shortcuts })
+        v.key(ui.KeyIn.Char { ch: 102u32 }, ui.Mods { cmd: true, shift: true }, Msg.OpenModal { modal: .ProjectSearch })
+        v.key(ui.KeyIn.Char { ch: 114u32 }, ui.Mods { cmd: true, shift: true }, Msg.OpenModal { modal: .SshHosts })
+        v.key(ui.KeyIn.Char { ch: 115u32 }, ui.Mods { cmd: true }, Msg.SaveFile)
+        v.key(ui.KeyIn.Char { ch: 121u32 }, ui.Mods { cmd: true }, Msg.ApprovePendingTool)
+        v.key(ui.KeyIn.Char { ch: 119u32 }, ui.Mods { cmd: true }, Msg.CloseActiveTab)
+        v.key(ui.KeyIn.Char { ch: 92u32 }, ui.Mods { cmd: true }, Msg.ToggleSplitPane)
+        v.key(ui.KeyIn.Char { ch: 61u32 }, ui.Mods { cmd: true }, Msg.AdjustFontSize { delta: 1.4 })
+        v.key(ui.KeyIn.Char { ch: 43u32 }, ui.Mods { cmd: true }, Msg.AdjustFontSize { delta: 1.4 })
+        v.key(ui.KeyIn.Char { ch: 45u32 }, ui.Mods { cmd: true }, Msg.AdjustFontSize { delta: -1.4 })
+        v.key(ui.KeyIn.Char { ch: 48u32 }, ui.Mods { cmd: true }, Msg.ResetZoom)
+        v.key(ui.KeyIn.Char { ch: 102u32 }, ui.Mods { cmd: true }, Msg.ToggleThreadFind)
+        v.key(ui.KeyIn.Char { ch: 109u32 }, ui.Mods { cmd: true }, Msg.ToggleModelPicker)
+        v.key(ui.KeyIn.Char { ch: 106u32 }, ui.Mods { cmd: true }, Msg.ToggleRightDrawer)
+        v.key(ui.KeyIn.Char { ch: 92u32 }, ui.Mods { cmd: true }, Msg.ToggleRightDrawer)
+        v.key(ui.KeyIn.Char { ch: 92u32 }, ui.Mods { cmd: true, shift: true }, Msg.ToggleDrawerPinned)
+        v.key(ui.KeyIn.Char { ch: 96u32 }, ui.Mods { cmd: true }, Msg.ToggleTerminal)
+        v.key(ui.KeyIn.Char { ch: 105u32 }, ui.Mods { cmd: true }, Msg.ToggleInlineAi)
+        v.key(ui.KeyIn.Char { ch: 104u32 }, ui.Mods { cmd: true }, Msg.ToggleHistoryFlyout)
+        v.key(ui.KeyIn.Char { ch: 103u32 }, ui.Mods { cmd: true, shift: true }, Msg.SetMode { mode: .Git })
+        v.key(ui.KeyIn.Char { ch: 108u32 }, ui.Mods { cmd: true, shift: true }, Msg.OpenModal { modal: .TerminalURLs })
+        let vw = v.width()
+        let vp = forge_ade_blood.ui.kit.viewport_class(vw)
+        let compact_vp = vp == .Compact
+        let sidebar_docked = s.show_sidebar && !compact_vp && ((s.mode == .Agent && s.agent_pane == .Chat) || s.mode == .Studio)
+        let sidebar_overlay = s.show_sidebar && compact_vp && ((s.mode == .Agent && s.agent_pane == .Chat) || s.mode == .Studio)
+        let drawer_allowed = (s.mode == .Agent && (s.agent_pane == .Chat || s.agent_pane == .SshShell)) || s.mode == .Editor || s.mode == .Studio
+        let drawer_docked = s.show_right_drawer && s.drawer_pinned && !compact_vp && drawer_allowed
+        let drawer_overlay = s.show_right_drawer && (!s.drawer_pinned || compact_vp) && drawer_allowed
+
+        forge_ade_blood.ui.kit.draw_ambient_background(mut v, s.eng.theme.background_kind, s.eng.theme.background_preset, s.eng.theme.dark, s.eng.theme.glass_opacity, s.wallpaper_image_id, s.eng.theme.background_opacity)
+
+        v.row("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            // 1. 4-Zone Branded Adaptive Left Rail (56px, topCap 40px on macOS)
+            draw_nav_rail(s, mut v, pal)
+            // Rail divider starts below 36px macOS traffic-light cap (`nav_rail.go:58`)
+            v.col("rail-sep-col", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill }) { mut v =>
+                v.rect("rail-sep-gap", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 36.0 } })
+                v.rect("rail-sep", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: st_divider_v })
+            }
+
+            // Docked Left Sidebar on Medium/Wide viewports (auto-overlays on Compact < 1024px)
+            if sidebar_docked {
+                draw_agent_sidebar(s, mut v, pal)
+                draw_vertical_resize_handle(mut v, "sb-right", .LeftSidebar, pal)
+            }
+
+            // 2. Main Right Column (Unified Header + Content + optional Pinned Right Drawer)
+            let is_seamless = s.mode == .Agent || s.mode == .Studio || s.mode == .Bots
+            let st_pane_bg = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.canvas)) })
+            v.col("workspace-col", ui.Box { w: .Fill, h: .Fill, style: st_pane_bg }) { mut v =>
+                // Bots and Git modes render their own integrated top header bar (matching Go ForgeADE!)
+                if s.mode != .Bots && s.mode != .Git {
+                    draw_unified_header(s, mut v, pal)
+                    if !is_seamless {
+                        v.rect("hdr-sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_divider_h })
+                    }
+                }
+
+                v.row("content-row", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    match s.mode {
+                        .Agent => {
+                            if s.agent_pane == .Board {
+                                draw_board_surface(s, mut v, pal)
+                            } else if s.agent_pane == .Git {
+                                draw_git_surface(s, mut v, pal)
+                            } else if s.agent_pane == .Automations {
+                                draw_automations_surface(s, mut v, pal)
+                            } else if s.agent_pane == .SshShell {
+                                draw_ssh_main_pane(s, mut v, pal)
+                            } else {
+                                draw_agent_surface(s, mut v, pal)
+                            }
+                        }
+                        .Bots => draw_bots_surface(s, mut v, pal),
+                        .Board => draw_board_surface(s, mut v, pal),
+                        .Editor => draw_editor_surface(s, mut v, pal),
+                        .Studio => draw_studio_surface(s, mut v, pal),
+                        .Git => draw_git_surface(s, mut v, pal),
+                        .Settings => draw_settings_surface(s, mut v, pal),
+                    }
+                    // Pinned/Docked Right Drawer with interactive LeftResizeHandle (Medium/Wide viewports)
+                    if drawer_docked {
+                        draw_vertical_resize_handle(mut v, "dr-left", .RightDrawer, pal)
+                        draw_right_drawer(s, mut v, pal)
+                    }
+                }
+            }
+        }
+
+        // Responsive Compact-Viewport Left Sidebar Overlay (`< 1024px`)
+        if sidebar_overlay {
+            let st_sb_scrim = v.style(ui.Style {
+                bg: .Some(kt_root.drawer_scrim),
+                overlay: true,
+                blocks_input: true,
+            })
+            v.row("ov-sb-scrim", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: forge_ade_blood.core.theme.RAIL_WIDTH_V2 + 1.0, top: 0.0, right: 0.0, bottom: 0.0, specified: true }, style: st_sb_scrim }) { mut v =>
+                draw_agent_sidebar(s, mut v, pal)
+                v.col("ov-sb-dismiss", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.on_click(Msg.ToggleSidebar)
+                }
+            }
+        }
+
+        // Floating Right Drawer overlay (Right 10 / Top 44 / Bottom 10, radius 14) or Compact auto-overlay
+        if drawer_overlay {
+            let st_dr_scrim = v.style(ui.Style {
+                bg: .Some(kt_root.drawer_scrim),
+                overlay: true,
+                blocks_input: true,
+            })
+            v.row("ov-dr-scrim", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Center, pad: ui.Insets { left: forge_ade_blood.core.theme.RAIL_WIDTH_V2 + 1.0, top: forge_ade_blood.core.theme.DRAWER_TOP_V2, right: forge_ade_blood.core.theme.DRAWER_INSET_V2, bottom: forge_ade_blood.core.theme.DRAWER_INSET_V2, specified: true }, style: st_dr_scrim }) { mut v =>
+                v.col("ov-dr-dismiss", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.on_click(Msg.ToggleRightDrawer)
+                }
+                draw_vertical_resize_handle(mut v, "dr-float-left", .RightDrawer, pal)
+                draw_right_drawer(s, mut v, pal)
+            }
+        }
+
+        // SSH Health Popover (`rail_popovers.go:renderRailSSHPopover`, 270px wide)
+        if s.show_ssh_popover {
+            let st_ov = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.clear()) })
+            let st_pop = v.style(ui.Style {
+                bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
+                border: .Some(pal.c_border_strong()),
+                border_w: 1.0,
+                radius: forge_ade_blood.core.theme.RADIUS_POPOVER,
+                pad: ui.Insets.all(12.0),
+                shadow_blur: 24.0,
+                shadow_dy: 8.0,
+                shadow_alpha: 0.30,
+                fade_enter: true,
+                enter_dy: 6.0,
+                transition: ui.Transition.Curve(motion.Spring { duration: 0.16, bounce: 0.0 }),
+            })
+            let st_pt = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(12.5, .SemiBold) })
+            let st_pm = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font(11.0, .Regular) })
+            v.stack("ov-ssh-wrap", ui.Box { w: .Fill, h: .Fill, style: st_ov }) { mut v =>
+                v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseOverlays)
+                v.col("ov-ssh-bd", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.on_click(Msg.CloseOverlays)
+                }
+                v.col("ov-ssh-pos", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Start, pad: ui.Insets { left: 66.0, top: 48.0, right: 16.0, bottom: 52.0, specified: true } }) { mut v =>
+                v.col("ov-ssh-card", ui.Box { w: .Fixed { pt: 286.0 }, gap: 8.0, style: st_pop }) { mut v =>
+                    let is_ssh = s.eng.workspace_root.starts_with("ssh://")
+                    let any_ssh_conn = is_ssh
+                    for sp in s.ssh_profiles { if sp.connected { any_ssh_conn = true } }
+                    let st_sdot = v.style(ui.Style { bg: .Some(if any_ssh_conn { c_ok } else { forge_ade_blood.core.theme.rgb(pal.text_muted) }), radius: 999.0 })
+                    v.row("ov-ssh-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.row("ov-ssh-hl", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                            v.rect("ov-ssh-d", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 7.0 }, style: st_sdot })
+                            v.text("ov-ssh-h", "SSH & Remote Hosts", st_pt)
+                        }
+                        v.text("ov-ssh-st", if any_ssh_conn { "Connected" } else { "Local" }, st_pm)
+                    }
+                    v.text("ov-ssh-s", if is_ssh { "Workspace: ${s.eng.workspace_root}" } else { "Local Mac (${s.ssh_profiles.len()} saved hosts)" }, st_pm)
+                    for spi in 0..s.ssh_profiles.len() {
+                        if spi >= 4 { break }
+                        let sp = s.ssh_profiles[spi]
+                        let st_hrow = v.style(ui.Style {
+                            hover_bg: .Some(pal.c_hover()),
+                            pressed_bg: .Some(pal.c_active()),
+                            radius: 6.0,
+                            pad: ui.Insets.xy(8.0, 5.0),
+                            transition: ui.Transition.Curve(motion.Spring { duration: 0.12, bounce: 0.0 }),
+                        })
+                        v.row("ov-ssh-p-$spi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_hrow }) { mut v =>
+                            v.on_click(Msg.SshOpenShell { id: sp.id.clone() })
+                            v.text("ov-ssh-pn-$spi", if sp.label.is_empty() { "${sp.username}@${sp.host}" } else { sp.label.clone() }, st_pm)
+                            v.text("ov-ssh-ps-$spi", if sp.connected { "● Open" } else { "Connect" }, v.style(ui.Style { color: .Some(if sp.connected { c_ok } else { c_accent }), font: s.kit_theme().font(10.5, .Medium) }))
+                        }
+                    }
+                    v.row("ov-ssh-acts", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                        primary_btn(mut v, "ov-ssh-mng", "Manage SSH", "", pal, Msg.OpenModal { modal: .SshHosts })
+                        if any_ssh_conn {
+                            chip_btn(mut v, "ov-ssh-disc", "Disconnect", "", false, pal, Msg.DisconnectSshWorkspace)
+                        }
+                    }
+                }
+                }
+            }
+        }
+
+        // Split Layout Preset Menu (`1×1 | 1×2 | 3-Pane | 2×2`)
+        if s.show_split_menu {
+            let st_ov = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.clear()) })
+            let st_pop = v.style(ui.Style {
+                bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
+                border: .Some(pal.c_border_strong()),
+                border_w: 1.0,
+                radius: forge_ade_blood.core.theme.RADIUS_POPOVER,
+                pad: ui.Insets.all(8.0),
+                shadow_blur: 24.0,
+                shadow_dy: 8.0,
+                shadow_alpha: 0.30,
+                fade_enter: true,
+                enter_dy: 6.0,
+                transition: ui.Transition.Curve(motion.Spring { duration: 0.16, bounce: 0.0 }),
+            })
+            v.stack("ov-split-wrap", ui.Box { w: .Fill, h: .Fill, style: st_ov }) { mut v =>
+                v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseOverlays)
+                v.col("ov-split-bd", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.on_click(Msg.CloseOverlays)
+                }
+                v.col("ov-split-pos", ui.Box { w: .Fill, h: .Fill, justify: .Start, align: .End, pad: ui.Insets { left: 16.0, top: 42.0, right: 48.0, bottom: 16.0, specified: true } }) { mut v =>
+                    v.col("ov-split-card", ui.Box { w: .Fixed { pt: 196.0 }, gap: 4.0, style: st_pop }) { mut v =>
+                        chip_btn(mut v, "sp-1", "1×1 Single Pane", "", s.split_layout_mode == 0u8, pal, Msg.SetSplitLayout { layout: 0u8 })
+                        chip_btn(mut v, "sp-2", "1×2 Side-by-Side", "", s.split_layout_mode == 1u8, pal, Msg.SetSplitLayout { layout: 1u8 })
+                        chip_btn(mut v, "sp-3", "3-Pane Split", "", s.split_layout_mode == 2u8, pal, Msg.SetSplitLayout { layout: 2u8 })
+                        chip_btn(mut v, "sp-4", "2×2 Quad Grid", "", s.split_layout_mode == 3u8, pal, Msg.SetSplitLayout { layout: 3u8 })
+                    }
+                }
+            }
+        }
+
+        if s.show_history_flyout {
+            let st_ov = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.clear()) })
+            v.stack("ov-hist-wrap", ui.Box { w: .Fill, h: .Fill, style: st_ov }) { mut v =>
+                v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseOverlays)
+                v.col("ov-hist-bd", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.on_click(Msg.CloseOverlays)
+                }
+                v.col("ov-hist-pos", ui.Box { w: .Fill, h: .Fill, justify: .Start, align: .Start, pad: ui.Insets { left: 62.0, top: 44.0, right: 16.0, bottom: 20.0, specified: true } }) { mut v =>
+                    draw_history_flyout(s, mut v, pal)
+                }
+            }
+        }
+        if !s.rail_project_popover_dir.is_empty() || !s.rail_popover_name.is_empty() {
+            let vh_p = v.height()
+            let max_top = if vh_p > 330.0 { vh_p - 280.0 } else { 200.0 }
+            let top = s.rail_popover_anchor_y
+            let top_clamped = if top < 48.0 { 48.0 } else if top > max_top { max_top } else { top }
+            let st_ov = v.style(ui.Style { overlay: true, blocks_input: false })
+            v.col("ov-rproj-wrap", ui.Box { w: .Hug, h: .Hug, justify: .Start, align: .Start, pad: ui.Insets { left: forge_ade_blood.core.theme.RAIL_WIDTH_V2 - 4.0, top: top_clamped, right: 0.0, bottom: 0.0, specified: true }, style: st_ov }) { mut v =>
+                v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.ClearRailPopoverHover)
+                draw_rail_project_popover(s, mut v, pal)
+            }
+        }
+        if s.show_quota_popover {
+            let st_ov = v.style(ui.Style {
+                overlay: true,
+                blocks_input: true,
+                bg: .Some(kt_root.drawer_scrim),
+                fade_enter: true,
+                transition: ui.Transition.Curve(motion.Spring { duration: 0.16, bounce: 0.0 }),
+            })
+            v.stack("ov-quota-wrap", ui.Box { w: .Fill, h: .Fill, style: st_ov }) { mut v =>
+                v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseOverlays)
+                v.col("ov-quota-bd", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.on_click(Msg.CloseOverlays)
+                }
+                v.col("ov-quota-pos", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Start, pad: ui.Insets { left: 66.0, top: 48.0, right: 16.0, bottom: 20.0, specified: true } }) { mut v =>
+                    draw_quota_popover(s, mut v, pal)
+                }
+            }
+        }
+        if s.show_header_menu {
+            let st_ov = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.clear()) })
+            v.stack("ov-menu-wrap", ui.Box { w: .Fill, h: .Fill, style: st_ov }) { mut v =>
+                v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseOverlays)
+                v.col("ov-menu-bd", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.on_click(Msg.CloseOverlays)
+                }
+                v.col("ov-menu-pos", ui.Box { w: .Fill, h: .Fill, justify: .Start, align: .End, pad: ui.Insets { left: 16.0, top: 44.0, right: 16.0, bottom: 16.0, specified: true } }) { mut v =>
+                    draw_header_menu(s, mut v, pal)
+                }
+            }
+        }
+        if !s.context_menu_kind.is_empty() {
+            let vw = v.width()
+            let vh = v.height()
+            let menu_w: f32 = 232.0
+            let est_rows: f32 = if s.context_menu_kind == "editor-pane" {
+                11.0
+            } else if s.context_menu_kind == "editor-tab" || s.context_menu_kind == "agent-tab" {
+                8.0
+            } else if s.context_menu_kind == "rail" || s.context_menu_kind == "sidebar" {
+                7.0
+            } else if s.context_menu_kind == "file" || s.context_menu_kind == "editor-file" {
+                11.0
+            } else {
+                6.0
+            }
+            let est_h: f32 = 24.0 + est_rows * 29.0
+            let raw_x = if s.context_menu_x > 8.0 { s.context_menu_x } else if s.context_menu_kind == "rail" { 62.0 } else { 96.0 }
+            let raw_y = if s.context_menu_y > 8.0 { s.context_menu_y } else { 140.0 }
+            let max_x = if vw > menu_w + 16.0 { vw - menu_w - 12.0 } else { 12.0 }
+            let max_y = if vh > est_h + 16.0 { vh - est_h - 12.0 } else { 12.0 }
+            let px = if raw_x < 12.0 { 12.0 } else if raw_x > max_x { max_x } else { raw_x }
+            let py = if raw_y < 12.0 { 12.0 } else if raw_y > max_y { max_y } else { raw_y }
+            let st_ov = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.clear()) })
+            v.stack("ov-ctx-wrap", ui.Box { w: .Fill, h: .Fill, style: st_ov }) { mut v =>
+                v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseOverlays)
+                v.col("ov-ctx-bd", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.on_click(Msg.CloseOverlays)
+                    v.on_right_click(Msg.CloseOverlays)
+                }
+                v.col("ov-ctx-pos", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: px, top: py, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
+                    draw_project_context_menu(s, mut v, pal)
+                }
+            }
+        }
+        if s.show_workspace_picker {
+            let st_ov = v.style(ui.Style {
+                overlay: true,
+                blocks_input: true,
+                bg: .Some(s.kit_theme().scrim),
+                frost: 0.18,
+                fade_enter: true,
+                transition: ui.Transition.Curve(motion.Spring { duration: 0.16, bounce: 0.0 }),
+            })
+            v.stack("ov-ws-wrap", ui.Box { w: .Fill, h: .Fill, style: st_ov }) { mut v =>
+                v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseOverlays)
+                v.col("ov-ws-bd", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.on_click(Msg.CloseOverlays)
+                }
+                v.col("ov-ws-center", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center }) { mut v =>
+                    draw_workspace_picker(s, mut v, pal)
+                }
+            }
+        }
+        if s.show_model_picker {
+            let st_ov = v.style(ui.Style {
+                bg: .Some(ui.Color.from_rgb(0x000000, 0.24)),
+                overlay: true,
+                blocks_input: true,
+                fade_enter: true,
+                transition: ui.Transition.Curve(motion.Spring { duration: 0.16, bounce: 0.0 }),
+            })
+            v.stack("ov-model-wrap", ui.Box { w: .Fill, h: .Fill, style: st_ov }) { mut v =>
+                v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseOverlays)
+                v.col("ov-model-bd", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.on_click(Msg.CloseOverlays)
+                }
+                v.col("ov-model-center", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center }) { mut v =>
+                    draw_model_picker_popover(s, mut v, pal)
+                }
+            }
+        }
+        if s.show_acp_picker {
+            let st_ov = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.clear()) })
+            v.stack("ov-acp-wrap", ui.Box { w: .Fill, h: .Fill, style: st_ov }) { mut v =>
+                v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseOverlays)
+                v.col("ov-acp-bd", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.on_click(Msg.CloseOverlays)
+                }
+                v.col("ov-acp-pos", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Start, pad: ui.Insets { left: 320.0, top: 48.0, right: 16.0, bottom: 120.0, specified: true } }) { mut v =>
+                    draw_acp_picker_popover(s, mut v, pal)
+                }
+            }
+        }
+        draw_active_modal(s, mut v, pal)
+        if s.mode == .Bots && s.show_bot_task_modal {
+            draw_bot_task_modal(s, mut v, pal)
+        }
+        forge_ade_blood.ui.pet_widget.draw_pet_widget(s, mut v, pal)
+        if s.music_playing && s.active_modal != .Music {
+            let kt_mu = s.kit_theme()
+            let st_mu_ov = v.style(ui.Style { overlay: true, blocks_input: false })
+            let st_mu_bar = v.style(ui.Style {
+                bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
+                border: .Some(pal.c_border_subtle()),
+                border_w: 1.0,
+                radius: 999.0,
+                pad: ui.Insets.xy(12.0, 6.0),
+                shadow_blur: 18.0,
+                shadow_dy: 6.0,
+                shadow_alpha: kt_mu.shadow_lg_alpha,
+                blocks_input: true,
+                fade_enter: true,
+                enter_dy: 6.0,
+                transition: ui.Transition.Curve(motion.Spring { duration: 0.16, bounce: 0.0 }),
+            })
+            let st_mu_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: kt_mu.font(11.5, .Medium) })
+            let tr_lbl = if s.music_title.is_empty() { "Playing" } else { forge_ade_blood.core.fsutil.clip_ellipsis(s.music_title, 24) }
+            v.col("ov-music-wrap", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Center, pad: ui.Insets { left: 16.0, top: 0.0, right: 16.0, bottom: 14.0, specified: true }, style: st_mu_ov }) { mut v =>
+                v.row("ov-music-bar", ui.Box { w: .Hug, gap: 8.0, align: .Center, style: st_mu_bar }) { mut v =>
+                    let _ = draw_tabler_icon(s, mut v, "omm-ic", "Music", "a", 14.0)
+                    v.row("omm-title", ui.Box { w: .Hug }) { mut v =>
+                        v.on_click(Msg.OpenModal { modal: .Music })
+                        v.text("omm-tt", tr_lbl, st_mu_tx)
+                    }
+                    hdr_tabler_btn(s, mut v, "omm-prev", "ChevronLeft", false, pal, Msg.MusicPrev)
+                    chip_btn(mut v, "omm-pp", "Pause", "", true, pal, Msg.MusicPlayPause)
+                    hdr_tabler_btn(s, mut v, "omm-next", "ChevronRight", false, pal, Msg.MusicNext)
+                }
+            }
+        }
+        if !s.toast_message.is_empty() {
+            let kt_t = s.kit_theme()
+            let st_toast_ov = v.style(ui.Style { overlay: true, blocks_input: false })
+            v.col("ov-toast-wrap", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .End, pad: ui.Insets.all(18.0), style: st_toast_ov }) { mut v =>
+                forge_ade_blood.ui.kit.toast_card(
+                    s.tabler_atlas,
+                    mut v,
+                    "app-toast",
+                    s.toast_message,
+                    s.toast_tone,
+                    kt_t,
+                    Msg.DismissToast,
+                )
+            }
+        }
+        if s.dragging_file {
+            let kt_d = s.kit_theme()
+            let st_drop_ov = v.style(ui.Style {
+                overlay: true,
+                blocks_input: false,
+                bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.accent, 0.14)),
+                border: .Some(forge_ade_blood.core.theme.rgb(pal.accent)),
+                border_w: 2.0,
+                radius: 14.0,
+                pad: ui.Insets.all(24.0),
+            })
+            let st_drop_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: kt_d.font_heading(16.0, .SemiBold) })
+            let st_drop_sub = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text_muted)), font: kt_d.font(12.5, .Regular) })
+            v.col("ov-file-drop", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 6.0, style: st_drop_ov }) { mut v =>
+                v.decorative()
+                let _ = draw_tabler_icon(s, mut v, "ov-drop-ic", "Download", "a", 28.0)
+                v.text("ov-drop-t", "Drop files or images to attach", st_drop_tx)
+                v.text("ov-drop-s", "Files attach directly to the active composer", st_drop_sub)
+            }
+        }
+        if s.tooltip.active {
+            forge_ade_blood.ui.kit.draw_tooltip_overlay(mut v, s.tooltip, s.kit_theme(), s.frame_now_ns)
+        }
+    }
+}
+

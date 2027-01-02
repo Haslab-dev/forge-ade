@@ -1,0 +1,691 @@
+namespace forge_ade_blood.ui
+
+// Domain reducer & host pending executor: Git Client, Working Tree, Diff, History, Branches, Tags, Reflog, PR/MR & Worktrees.
+
+pub fn reduce_git_msg(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Msg> {
+    let _ = cmds
+    match move msg {
+        .SetPrevMode => {
+            s.mode = s.prev_mode
+            s.show_quota_popover = false
+            s.show_header_menu = false
+        }
+        .AddPaintPreset { kind } => {
+            let base_y = 90.0 + (s.paint_marks.len().to_f32() * 14.0)
+            if kind == 1u8 {
+                for i in 0..8 {
+                    s.paint_marks.push(PaintMark {
+                        x: 60.0 + i.to_f32() * 54.0,
+                        y: if base_y > 300.0 { 160.0 } else { base_y },
+                        color_hex: s.paint_color_hex,
+                        radius: s.paint_brush_px,
+                    })
+                }
+            } else {
+                for i in 0..6 {
+                    s.paint_marks.push(PaintMark {
+                        x: 180.0 + i.to_f32() * 34.0,
+                        y: 120.0 + (i % 3).to_f32() * 44.0,
+                        color_hex: s.paint_color_hex,
+                        radius: s.paint_brush_px + 2.0,
+                    })
+                }
+            }
+        }
+        .ProbeAcpClis => s.pending = .ProbeAcpClis,
+        .KeepRailPopoverHover => {
+            s.rail_popover_close_gen += 1
+        }
+        .SetGitNewBranchDraft { value } => s.git_new_branch_draft = value,
+        .GitCreateBranch => {
+            let b = std.mem.take(mut s.git_new_branch_draft).trim()
+            if !b.is_empty() {
+                s.pending = .GitCreateBranch { branch: b }
+            }
+        }
+        .SetGitHistoryQuery { value } => s.git_history_query = value,
+        .SelectGitCommit { hash } => {
+            s.git_selected_commit = hash.clone()
+            s.pending = .GitLoadCommitDetail { hash }
+        }
+        .GitFetchAction => s.pending = .GitFetchNow,
+        .GitPullAction => s.pending = .GitPullNow,
+        .GitPushAction => s.pending = .GitPushNow,
+        .SetGitPrFilter { state } => {
+            s.git_pr_filter = state.clone()
+            s.pending = .GitLoadPrs { state }
+        }
+        .ToggleGitPrCreate => s.git_pr_create_open = !s.git_pr_create_open,
+        .SetGitPrTitleDraft { value } => s.git_pr_title_draft = value,
+        .SetGitPrBodyDraft { value } => s.git_pr_body_draft = value,
+        .SetGitPrBaseDraft { value } => s.git_pr_base_draft = value,
+        .ToggleGitPrDraftFlag => s.git_pr_draft_flag = !s.git_pr_draft_flag,
+        .GitPrCreate => {
+            if !s.git_pr_title_draft.trim().is_empty() {
+                s.pending = .GitPrCreate
+            }
+        }
+        .GitPrInspect { num } => {
+            s.git_pr_selected_num = num.clone()
+            s.git_pr_detail_tab = "overview"
+            s.git_pr_detail_text = "Loading #${num}..."
+            s.git_pr_checks_text = ""
+            s.git_pr_diff_text = ""
+            s.pending = .GitPrInspect { num }
+        }
+        .GitPrSetDetailTab { tab } => {
+            s.git_pr_detail_tab = tab.clone()
+            if !s.git_pr_selected_num.is_empty() && tab != "overview" {
+                if tab == "checks" && s.git_pr_checks_text.is_empty() {
+                    s.git_pr_checks_text = "Loading CI checks..."
+                    s.pending = .GitPrLoadTab { num: s.git_pr_selected_num.clone(), tab }
+                } else if tab == "files" && s.git_pr_diff_text.is_empty() {
+                    s.git_pr_diff_text = "Loading diff..."
+                    s.pending = .GitPrLoadTab { num: s.git_pr_selected_num.clone(), tab }
+                }
+            }
+        }
+        .GitPrCheckout { num } => s.pending = .GitPrCheckout { num },
+        .GitPrMerge { num, method } => s.pending = .GitPrMerge { num, method },
+        .GitPrCloseDetail => {
+            s.git_pr_selected_num = ""
+            s.git_pr_detail_tab = "overview"
+            s.git_pr_detail_text = ""
+            s.git_pr_checks_text = ""
+            s.git_pr_diff_text = ""
+        }
+        .SetGitNewTagDraft { value } => s.git_new_tag_draft = value,
+        .GitCreateTag => {
+            let tn = s.git_new_tag_draft.trim()
+            if !tn.is_empty() {
+                s.pending = .GitCreateTag { name: tn }
+            }
+        }
+        .GitDeleteTag { name } => s.pending = .GitDeleteTag { name },
+        .GitLoadReflog => s.pending = .GitLoadReflog,
+        .GitArmHardReset { target } => s.git_confirm_hard_reset = target,
+        .GitCancelHardReset => s.git_confirm_hard_reset = "",
+        .GitResetMode { mode, target } => {
+            s.git_confirm_hard_reset = ""
+            s.pending = .GitResetMode { mode, target }
+        }
+        .SetGitNewWtPath { value } => s.git_new_wt_path = value,
+        .SetGitNewWtBranch { value } => s.git_new_wt_branch = value,
+        .GitAddWorktree => {
+            let p = s.git_new_wt_path.trim()
+            let b = s.git_new_wt_branch.trim()
+            if !p.is_empty() && !b.is_empty() {
+                s.git_new_wt_path = ""
+                s.git_new_wt_branch = ""
+                s.pending = .GitWorktreeAdd { path: p, branch: b }
+            }
+        }
+        .OpenGitFileInEditor { path } => {
+            if !path.trim().is_empty() {
+                s.eng.workspace.selected_path = path.clone()
+                s.editor_path = path.clone()
+                add_open_editor_tab(mut s.editor_open_tabs, path.clone())
+                s.mode = .Editor
+                s.pending = .OpenFile { rel_path: path }
+            }
+        }
+        .CloseGitToEditor => s.mode = .Editor,
+        .ToggleDrawerFileDiff => s.drawer_file_diff_mode = !s.drawer_file_diff_mode,
+        .GitCommitAmend => s.pending = .GitCommitAmend,
+        .GitStashPush => s.pending = .GitStashPush,
+        .GitStashPop => s.pending = .GitStashPop,
+        .GitStashPopRef { ref_name } => s.pending = .GitStashPopRef { ref_name },
+        .GitStashDrop { ref_name } => s.pending = .GitStashDrop { ref_name },
+        .GitMergeBranch { branch } => s.pending = .GitMergeBranch { branch },
+        .GitDeleteBranch { branch } => s.pending = .GitDeleteBranch { branch },
+        .GitCherryPick { hash } => s.pending = .GitCherryPick { hash },
+        .GitRevertCommit { hash } => s.pending = .GitRevertCommit { hash },
+        .GitRebaseBranch { branch } => s.pending = .GitRebaseBranch { branch },
+        .GitResolveConflict { path, mode } => s.pending = .GitResolveConflict { path, mode },
+        .GitRemoveWorktree { path } => s.pending = .GitRemoveWorktree { path },
+        .ShowGitBlame { rel_path } => {
+            s.context_menu_kind = ""
+            s.pending = .ShowGitBlame { rel_path }
+        }
+        .StopRemoteBridge => s.pending = .StopRemoteBridge,
+        .SftpRequestDelete { remote_path } => s.sftp_confirm_rm_path = remote_path,
+        .GitApplyHunk { hunk_idx, reverse } => s.pending = .GitApplyHunk { hunk_idx, reverse },
+        .GitApplyLine { old_ln, new_ln, raw_code, is_add, reverse } => s.pending = .GitApplyLine { old_ln, new_ln, raw_code, is_add, reverse },
+        .SelectDiffHunk { index } => {
+            s.git_selected_hunk = index
+        }
+        .SetTaskPriority { priority } => s.task_priority_draft = priority,
+        .OpenMacPrivacy { pane } => {
+            s.pending = .OpenExternalUrl { url: "x-apple.systempreferences:com.apple.preference.security?${pane}" }
+        }
+        .RefreshGit => s.pending = .RefreshGit,
+        .SelectGitFile { path, staged } => {
+            s.git_selected_path = path.clone()
+            s.git_selected_staged = staged
+            s.git_selected_hunk = 0
+            let ckey = "${if staged { "S:" } else { "U:" }}${path}"
+            if s.git_diff_cache.lookup(ckey) is .Some(cached) {
+                s.git_diff_text = cached
+            } else {
+                s.pending = .LoadSelectedGitDiff { path, staged }
+            }
+        }
+        .StageFile { path } => s.pending = .StageFile { path },
+        .UnstageFile { path } => s.pending = .UnstageFile { path },
+        .StageAll => s.pending = .StageAll,
+        .UnstageAll => s.pending = .UnstageAll,
+        .DiscardFile { path } => s.pending = .DiscardFile { path },
+        .CheckoutBranch { branch } => {
+            s.active_modal = .None
+            s.pending = .CheckoutBranch { branch }
+        }
+        .SetCommitDraft { value } => s.commit_draft = value,
+        .GenerateCommitMsg => s.pending = .GenerateCommitMsg,
+        .Commit => s.pending = .Commit,
+        .StashComposerDraft => {
+            let full = join_composer_draft(s)
+            if !full.trim().is_empty() {
+                s.composer_stashed = full
+                s.prompt_draft = ""
+                s.composer_lines = []
+                s.show_composer_plus_menu = false
+                s.toast_message = "Draft stashed"
+                s.toast_tone = .Info
+            } else if !s.composer_stashed.is_empty() {
+                s.prompt_draft = s.composer_stashed.clone()
+                s.composer_stashed = ""
+                s.composer_expanded = true
+                cmds.focus(ui.key("prompt-in"))
+            }
+        }
+        .RestoreComposerStash => {
+            if !s.composer_stashed.is_empty() {
+                s.prompt_draft = s.composer_stashed.clone()
+                s.composer_stashed = ""
+                s.composer_expanded = true
+                s.show_composer_plus_menu = false
+                cmds.focus(ui.key("prompt-in"))
+            }
+        }
+        .SetGitTab { tab } => {
+            s.git_tab = tab
+            s.pending = .RefreshGit
+        }
+        .SetDrawerWidthPreset { width } => {
+            s.drawer_width_px = width
+            s.drawer_maximized = false
+        }
+        .CommitRenameSession => {
+            let sid = s.rename_session_target.clone()
+            let nm = s.rename_session_draft.trim()
+            if !sid.is_empty() && !nm.is_empty() {
+                if s.eng.rakit.agents.get_session_index(sid) is .Some(idx) {
+                    s.eng.rakit.agents.sessions[idx].name = nm.clone()
+                }
+                for ai in 0..s.eng.all_sessions.len() {
+                    if s.eng.all_sessions[ai].id == sid {
+                        s.eng.all_sessions[ai].title = nm.clone()
+                        break
+                    }
+                }
+                s.pending_queue.push(.SaveSessions)
+                s.toast_message = "Renamed session"
+                s.toast_tone = .Success
+            }
+            s.active_modal = .None
+            s.rename_session_target = ""
+            s.rename_session_draft = ""
+        }
+        .SetCommitDescDraft { value } => s.commit_desc_draft = value,
+        .ToggleDiffSplit => s.diff_split_mode = !s.diff_split_mode,
+        .ConfirmDiscardFile { path } => s.confirm_discard_path = path,
+        .CancelDiscardFile => s.confirm_discard_path = "",
+        .GitFetch => s.pending = .GitFetchNow,
+        .GitPull => s.pending = .GitPullNow,
+        .GitPush => s.pending = .GitPushNow,
+        .TermCommitRenameTab => {
+            if s.term_rename_idx >= 0 && s.term_rename_idx.to_u64() < s.term_rt.tabs.len() {
+                let nm = s.term_rename_draft.trim()
+                if !nm.is_empty() {
+                    s.term_rt.tabs[s.term_rename_idx.to_u64()].title = nm
+                }
+            }
+            s.term_rename_idx = -1
+            s.term_rename_draft = ""
+        }
+        .EditorToggleDiffMode => s.editor_diff_mode = !s.editor_diff_mode,
+        .InlineAiDiscard => {
+            s.inline_ai_proposed = ""
+            s.inline_ai_loading = false
+        }
+        .MusicPrev => s.pending = .MusicPrev,
+        .SetBranchQuery { value } => s.branch_query = value,
+        .SetDiffScheme { scheme } => {
+            s.eng.theme.diff_scheme = scheme
+            s.pending = .SaveUiPrefs
+        }
+        .SetBackgroundPreset { preset } => {
+            if preset.is_empty() || preset == "none" {
+                s.eng.theme.background_kind = ""
+                s.eng.theme.background_preset = ""
+            } else {
+                s.eng.theme.background_kind = "preset"
+                s.eng.theme.background_preset = preset
+                s.eng.theme.glass_enabled = true
+            }
+            s.pending = .SaveUiPrefs
+        }
+        .SetBoardPriorityFilter { priority } => s.board_priority_filter = priority,
+        .SetBoardEditPriority { priority } => s.board_edit_priority = priority,
+        .SetBoardEditBranch { value } => s.board_edit_branch = value,
+        other => return .Some(move other),
+    }
+    .None
+}
+
+pub fn exec_git_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal.LivePtyPool, move action: PendingAction) -> Option<PendingAction> needs { std.sys.Env, std.sys.Fs, std.sys.Process, pty.PtySys, std.os.Libc, forge_ade_blood.core.wkwebview.WkWebViewSys } {
+    let _ = ptys
+    match move action {
+        .LaunchModeProcess { mode } => {
+            let ok = forge_ade_blood.core.process.launch_or_focus_mode(s.eng.data_dir, mode, s.eng.workspace_root)
+            refresh_mode_process_dots(mut s)
+            if ok {
+                s.status_banner = "Opened ${mode.window_title()} in independent process"
+            } else {
+                s.status_banner = "Failed to spawn ${mode.window_title()} process"
+            }
+        }
+        .ProbeAcpClis => {
+            s.eng.rakit.acp.load()
+            let hs = s.eng.rakit.acp.probe_jsonrpc_handshake("antigravity", s.eng.workspace_root)
+            s.status_banner = if hs.ok {
+                "ACP OK: ${hs.agent_name} v${hs.agent_version}"
+            } else {
+                "ACP: ${s.eng.rakit.acp.installed_count()} CLIs installed"
+            }
+        }
+        .RefreshGit => {
+            s.git_diff_cache.clear()
+            s.eng.refresh_git()
+            if s.mode == .Git || (s.mode == .Agent && s.agent_pane == .Git) {
+                s.commits = s.eng.git.recent_commits(s.eng.workspace_root, 20)
+                s.git_branches = s.eng.git.branches(s.eng.workspace_root)
+                s.git_stashes = s.eng.git.stash_list(s.eng.workspace_root)
+                s.git_remote_host = s.eng.git.remote_host(s.eng.workspace_root)
+                s.eng.worktrees = forge_ade_blood.core.session_loader.list_git_worktrees(s.eng.workspace_root)
+            }
+            if s.git_selected_path.is_empty() && !s.eng.git_status.files.is_empty() {
+                s.git_selected_path = s.eng.git_status.files[0].path.clone()
+            }
+            if !s.git_selected_path.is_empty() {
+                let d_pref = s.eng.git.diff_file(s.eng.workspace_root, s.git_selected_path, s.git_selected_staged)
+                let d_alt = s.eng.git.diff_file(s.eng.workspace_root, s.git_selected_path, !s.git_selected_staged)
+                s.git_diff_text = if !d_pref.trim().is_empty() { d_pref } else { d_alt }
+            } else {
+                s.git_diff_text = s.eng.git.working_tree_diff(s.eng.workspace_root)
+            }
+            s.git_status_msg = "${s.eng.git_status.files.len()} changes"
+        }
+        .StageFile { path } => {
+            s.git_diff_cache.clear()
+            let _ = s.eng.git.stage_file(s.eng.workspace_root, path)
+            s.eng.refresh_git()
+        }
+        .UnstageFile { path } => {
+            s.git_diff_cache.clear()
+            let _ = s.eng.git.unstage_file(s.eng.workspace_root, path)
+            s.eng.refresh_git()
+        }
+        .StageAll => {
+            s.git_diff_cache.clear()
+            let _ = s.eng.git.stage_all(s.eng.workspace_root)
+            s.eng.refresh_git()
+        }
+        .UnstageAll => {
+            s.git_diff_cache.clear()
+            let _ = s.eng.git.unstage_all(s.eng.workspace_root)
+            s.eng.refresh_git()
+        }
+        .DiscardFile { path } => {
+            s.git_diff_cache.clear()
+            let _ = s.eng.git.discard_file(s.eng.workspace_root, path)
+            s.eng.refresh_git()
+        }
+        .CheckoutBranch { branch } => {
+            s.git_status_msg = s.eng.git.checkout_branch(s.eng.workspace_root, branch)
+            s.eng.refresh_git()
+            s.commits = s.eng.git.recent_commits(s.eng.workspace_root, 15)
+            s.git_branches = s.eng.git.branches(s.eng.workspace_root)
+        }
+        .GenerateCommitMsg => {
+            let msg = forge_ade_blood.core.commitmsg.generate(s.eng.git, s.eng.rakit.llm, s.eng.workspace_root)
+            if !msg.is_empty() { s.commit_draft = msg }
+        }
+        .Commit => {
+            let summary = s.commit_draft.trim()
+            let desc = s.commit_desc_draft.trim()
+            if !summary.is_empty() {
+                let any_staged = false
+                for f in s.eng.git_status.files {
+                    if f.staged { any_staged = true }
+                }
+                if !any_staged {
+                    s.git_status_msg = "Stage at least one file before committing"
+                    s.toast_message = "No staged files — stage files first"
+                    s.toast_tone = .Warning
+                    return .None
+                }
+                s.commit_draft = ""
+                s.commit_desc_draft = ""
+                let full_msg = if desc.is_empty() { summary } else { "${summary}\n\n${desc}" }
+                s.git_status_msg = s.eng.git.commit(s.eng.workspace_root, full_msg)
+                s.eng.refresh_git()
+                s.commits = s.eng.git.recent_commits(s.eng.workspace_root, 20)
+                s.toast_message = s.git_status_msg.clone()
+                s.toast_tone = .Success
+            }
+        }
+        .RefreshGitStatusOnly => {
+            s.git_diff_cache.clear()
+            s.eng.refresh_git()
+            s.git_status_msg = "${s.eng.git_status.files.len()} changes"
+        }
+        .LoadSelectedGitDiff { path, staged } => {
+            let d_pref = s.eng.git.diff_file(s.eng.workspace_root, path.clone(), staged)
+            let d_alt = if !d_pref.trim().is_empty() { d_pref } else { s.eng.git.diff_file(s.eng.workspace_root, path.clone(), !staged) }
+            let d = if !d_alt.trim().is_empty() { d_alt } else { s.eng.git.untracked_diff(s.eng.workspace_root, path.clone()) }
+            let ckey = "${if staged { "S:" } else { "U:" }}${path}"
+            s.git_diff_cache.insert(ckey, d.clone())
+            if s.git_selected_path == path {
+                s.git_diff_text = d
+            }
+            let pl = forge_ade_blood.rakit.permission.to_lower_ascii(path)
+            s.git_img_before_ready = false
+            if pl.ends_with(".png") || pl.ends_with(".jpg") || pl.ends_with(".jpeg") || pl.ends_with(".webp") || pl.ends_with(".gif") || pl.ends_with(".svg") {
+                s.pending_image_decode_key = "img-${path}"
+                s.pending_image_decode_path = std.path.join(s.eng.workspace_root, path)
+                let ext = if pl.ends_with(".png") { "png" } else if pl.ends_with(".jpg") || pl.ends_with(".jpeg") { "jpg" } else if pl.ends_with(".webp") { "webp" } else if pl.ends_with(".gif") { "gif" } else { "svg" }
+                let before_tmp = forge_ade_blood.core.fsutil.temp_path("git-head", ext)
+                if s.eng.git.extract_head_blob_to(s.eng.workspace_root, path.clone(), before_tmp.clone()) {
+                    s.git_img_before_ready = true
+                    s.pending_image_decode_queue.push(("img-git-before-${path}", before_tmp))
+                }
+            }
+        }
+        .MusicPrev => {
+            if !s.music_tracks.is_empty() {
+                let prev_i = if s.music_current_idx == 0 { s.music_tracks.len() - 1 } else { s.music_current_idx - 1 }
+                s.music_current_idx = prev_i
+                let tr = s.music_tracks[prev_i]
+                s.music_title = tr.title.clone()
+                s.music_playing = forge_ade_blood.core.wkwebview.audio_play(tr.path, s.music_volume)
+            }
+        }
+        .GitFetchNow => {
+            s.git_status_msg = s.eng.git.fetch(s.eng.workspace_root)
+            s.eng.refresh_git()
+            s.toast_message = s.git_status_msg.clone()
+            s.toast_tone = .Info
+        }
+        .GitPullNow => {
+            s.git_status_msg = s.eng.git.pull(s.eng.workspace_root)
+            s.eng.refresh_git()
+            s.commits = s.eng.git.recent_commits(s.eng.workspace_root, 20)
+            s.toast_message = s.git_status_msg.clone()
+            s.toast_tone = .Success
+        }
+        .GitPushNow => {
+            s.git_status_msg = if s.eng.git_status.upstream.is_empty() && !s.eng.git_status.branch.is_empty() {
+                s.eng.git.push_set_upstream(s.eng.workspace_root, s.eng.git_status.branch)
+            } else {
+                s.eng.git.push(s.eng.workspace_root)
+            }
+            s.eng.refresh_git()
+            s.toast_message = s.git_status_msg.clone()
+            s.toast_tone = .Success
+        }
+        .GitCreateBranch { branch } => {
+            s.git_status_msg = s.eng.git.create_branch(s.eng.workspace_root, branch)
+            s.eng.refresh_git()
+            s.git_branches = s.eng.git.branches(s.eng.workspace_root)
+            s.git_tags = s.eng.git.tags(s.eng.workspace_root)
+            s.toast_message = s.git_status_msg.clone()
+            s.toast_tone = .Success
+        }
+        .ShowGitBlame { rel_path } => {
+            let out = s.eng.git.blame_file(s.eng.workspace_root, rel_path)
+            s.git_commit_detail = if out.trim().is_empty() { "No blame output for ${rel_path}." } else { out }
+            s.git_tags = s.eng.git.tags(s.eng.workspace_root)
+            s.mode = .Git
+            s.git_tab = .History
+            s.toast_message = "Blame loaded: ${rel_path}"
+            s.toast_tone = .Info
+        }
+        .GitApplyHunk { hunk_idx, reverse } => {
+            let patch = forge_ade_blood.core.git.extract_hunk_patch(s.git_diff_text, hunk_idx)
+            if patch.is_empty() {
+                s.toast_message = "Could not isolate hunk #${hunk_idx + 1}"
+                s.toast_tone = .Warning
+            } else {
+                let use_cached = !reverse || s.git_selected_staged
+                let msg = s.eng.git.apply_patch_text(s.eng.workspace_root, patch, use_cached, reverse)
+                s.eng.refresh_git()
+                if !s.git_selected_path.is_empty() {
+                    s.git_diff_text = s.eng.git.diff_file(s.eng.workspace_root, s.git_selected_path, s.git_selected_staged)
+                }
+                s.toast_message = msg
+                s.toast_tone = .Info
+            }
+        }
+        .GitApplyLine { old_ln, new_ln, raw_code, is_add, reverse } => {
+            if s.git_selected_path.is_empty() {
+                s.toast_message = "Select a changed file first"
+                s.toast_tone = .Warning
+            } else {
+                let patch = forge_ade_blood.core.git.build_single_line_patch(s.git_selected_path, old_ln, new_ln, raw_code, is_add)
+                let msg = s.eng.git.apply_patch_text(s.eng.workspace_root, patch, true, reverse)
+                s.eng.refresh_git()
+                s.git_diff_text = s.eng.git.diff_file(s.eng.workspace_root, s.git_selected_path, s.git_selected_staged)
+                s.toast_message = msg.clone()
+                s.toast_tone = if msg.contains("failed") { .Danger } else { .Success }
+            }
+        }
+        .GitLoadCommitDetail { hash } => {
+            s.git_commit_detail = s.eng.git.commit_show(s.eng.workspace_root, hash)
+        }
+        .GitLoadPrs { state } => {
+            s.git_prs_lines = s.eng.git.list_prs(s.eng.workspace_root, state)
+        }
+        .GitPrCreate => {
+            match s.eng.git.pr_create(s.eng.workspace_root, s.git_pr_title_draft, s.git_pr_body_draft, s.git_pr_draft_flag, s.git_pr_base_draft) {
+                .Ok(url) => {
+                    s.git_pr_create_open = false
+                    s.git_pr_title_draft = ""
+                    s.git_pr_body_draft = ""
+                    s.git_pr_base_draft = ""
+                    s.git_pr_draft_flag = false
+                    s.git_prs_lines = s.eng.git.list_prs(s.eng.workspace_root, s.git_pr_filter)
+                    s.toast_message = if url.is_empty() { "Created pull/merge request" } else { "Created: ${url}" }
+                    s.toast_tone = .Success
+                }
+                .Err(e) => {
+                    s.toast_message = "PR/MR create failed: $e"
+                    s.toast_tone = .Danger
+                }
+            }
+        }
+        .GitPrInspect { num } => {
+            s.git_pr_detail_text = s.eng.git.pr_view_detail(s.eng.workspace_root, num)
+        }
+        .GitPrLoadTab { num, tab } => {
+            if tab == "checks" {
+                s.git_pr_checks_text = s.eng.git.pr_checks(s.eng.workspace_root, num)
+            } else if tab == "files" {
+                s.git_pr_diff_text = s.eng.git.pr_diff(s.eng.workspace_root, num)
+            }
+        }
+        .GitCreateTag { name } => {
+            let msg = s.eng.git.tag_create(s.eng.workspace_root, name)
+            s.git_new_tag_draft = ""
+            s.git_tags = s.eng.git.tags(s.eng.workspace_root)
+            s.toast_message = msg.clone()
+            s.toast_tone = if msg.contains("failed") { .Danger } else { .Success }
+        }
+        .GitDeleteTag { name } => {
+            let msg = s.eng.git.tag_delete(s.eng.workspace_root, name)
+            s.git_tags = s.eng.git.tags(s.eng.workspace_root)
+            s.toast_message = msg.clone()
+            s.toast_tone = if msg.contains("failed") { .Danger } else { .Success }
+        }
+        .GitLoadReflog => {
+            s.git_reflog_lines = s.eng.git.reflog(s.eng.workspace_root, 40)
+        }
+        .GitResetMode { mode, target } => {
+            let msg = s.eng.git.reset_mode(s.eng.workspace_root, mode, target)
+            s.eng.refresh_git()
+            s.commits = s.eng.git.recent_commits(s.eng.workspace_root, 40)
+            s.git_reflog_lines = s.eng.git.reflog(s.eng.workspace_root, 40)
+            s.toast_message = msg.clone()
+            s.toast_tone = if msg.contains("failed") { .Danger } else { .Success }
+        }
+        .GitPrCheckout { num } => {
+            let msg = s.eng.git.pr_checkout(s.eng.workspace_root, num)
+            s.eng.refresh_git()
+            s.git_branches = s.eng.git.branches(s.eng.workspace_root)
+            s.git_status_msg = msg.clone()
+            s.toast_message = msg
+            s.toast_tone = if s.git_status_msg.contains("failed") { .Danger } else { .Success }
+        }
+        .GitPrMerge { num, method } => {
+            let msg = s.eng.git.pr_merge(s.eng.workspace_root, num, method)
+            s.git_status_msg = msg.clone()
+            s.toast_message = msg
+            s.toast_tone = if s.git_status_msg.contains("failed") { .Danger } else { .Success }
+            if !s.git_status_msg.contains("failed") {
+                s.git_pr_selected_num = ""
+                s.git_pr_detail_text = ""
+                s.git_prs_lines = s.eng.git.list_prs(s.eng.workspace_root, s.git_pr_filter)
+            }
+        }
+        .GitWorktreeAdd { path, branch } => {
+            s.git_status_msg = s.eng.git.worktree_add(s.eng.workspace_root, path, branch)
+            s.eng.worktrees = forge_ade_blood.core.session_loader.list_git_worktrees(s.eng.workspace_root)
+            s.toast_message = s.git_status_msg.clone()
+            s.toast_tone = .Success
+        }
+        .GitCommitAmend => {
+            let msg = std.mem.take(mut s.commit_draft).trim()
+            s.git_status_msg = s.eng.git.commit_amend(s.eng.workspace_root, msg)
+            s.eng.refresh_git()
+            s.commits = s.eng.git.recent_commits(s.eng.workspace_root, 20)
+            s.toast_message = s.git_status_msg.clone()
+            s.toast_tone = .Info
+        }
+        .GitStashPush => {
+            let msg = s.commit_draft.trim()
+            s.git_status_msg = s.eng.git.stash_push(s.eng.workspace_root, msg)
+            s.eng.refresh_git()
+            s.git_stashes = s.eng.git.stash_list(s.eng.workspace_root)
+            s.toast_message = s.git_status_msg.clone()
+            s.toast_tone = .Info
+        }
+        .GitStashPop => {
+            s.git_status_msg = s.eng.git.stash_pop(s.eng.workspace_root)
+            s.eng.refresh_git()
+            s.git_stashes = s.eng.git.stash_list(s.eng.workspace_root)
+            s.toast_message = s.git_status_msg.clone()
+            s.toast_tone = .Info
+        }
+        .GitStashPopRef { ref_name } => {
+            s.git_status_msg = s.eng.git.stash_pop(s.eng.workspace_root, ref_name)
+            s.eng.refresh_git()
+            s.git_stashes = s.eng.git.stash_list(s.eng.workspace_root)
+            s.toast_message = s.git_status_msg.clone()
+            s.toast_tone = if s.git_status_msg.contains("failed") { .Danger } else { .Success }
+        }
+        .GitStashDrop { ref_name } => {
+            s.git_status_msg = s.eng.git.stash_drop(s.eng.workspace_root, ref_name)
+            s.git_stashes = s.eng.git.stash_list(s.eng.workspace_root)
+            s.toast_message = s.git_status_msg.clone()
+            s.toast_tone = if s.git_status_msg.contains("failed") { .Danger } else { .Info }
+        }
+        .GitMergeBranch { branch } => {
+            s.git_status_msg = s.eng.git.merge_branch(s.eng.workspace_root, branch)
+            s.eng.refresh_git()
+            s.commits = s.eng.git.recent_commits(s.eng.workspace_root, 20)
+            s.toast_message = s.git_status_msg.clone()
+            s.toast_tone = .Info
+        }
+        .GitDeleteBranch { branch } => {
+            s.git_status_msg = s.eng.git.delete_branch(s.eng.workspace_root, branch, false)
+            s.git_branches = s.eng.git.branches(s.eng.workspace_root)
+            s.toast_message = s.git_status_msg.clone()
+            s.toast_tone = .Info
+        }
+        .GitCherryPick { hash } => {
+            s.git_status_msg = s.eng.git.cherry_pick(s.eng.workspace_root, hash)
+            s.eng.refresh_git()
+            s.commits = s.eng.git.recent_commits(s.eng.workspace_root, 20)
+            s.toast_message = s.git_status_msg.clone()
+            s.toast_tone = if s.git_status_msg.contains("failed") { .Danger } else { .Success }
+        }
+        .GitRevertCommit { hash } => {
+            s.git_status_msg = s.eng.git.revert_commit(s.eng.workspace_root, hash)
+            s.eng.refresh_git()
+            s.commits = s.eng.git.recent_commits(s.eng.workspace_root, 20)
+            s.toast_message = s.git_status_msg.clone()
+            s.toast_tone = if s.git_status_msg.contains("failed") { .Danger } else { .Success }
+        }
+        .GitRebaseBranch { branch } => {
+            s.git_status_msg = s.eng.git.rebase(s.eng.workspace_root, branch)
+            s.eng.refresh_git()
+            s.commits = s.eng.git.recent_commits(s.eng.workspace_root, 20)
+            s.toast_message = s.git_status_msg.clone()
+            s.toast_tone = if s.git_status_msg.contains("failed") { .Danger } else { .Success }
+        }
+        .GitResolveConflict { path, mode } => {
+            s.git_status_msg = s.eng.git.resolve_conflict(s.eng.workspace_root, path, mode)
+            s.eng.refresh_git()
+            s.toast_message = s.git_status_msg.clone()
+            s.toast_tone = if s.git_status_msg.contains("failed") { .Danger } else { .Success }
+        }
+        .GitRemoveWorktree { path } => {
+            s.git_status_msg = s.eng.git.worktree_remove(s.eng.workspace_root, path, false)
+            s.eng.worktrees = forge_ade_blood.core.session_loader.list_git_worktrees(s.eng.workspace_root)
+            s.toast_message = s.git_status_msg.clone()
+            s.toast_tone = .Info
+        }
+        .StopRemoteBridge => {
+            let _ = forge_ade_blood.core.remote.stop_remote_bridge(s.eng.data_dir)
+            s.remote_status.running = false
+            s.toast_message = "Remote Bridge stopped"
+            s.toast_tone = .Info
+        }
+        .SftpRename { old_path, new_name } => {
+            let home = std.sys.Env.var("HOME") ?? ""
+            if active_ssh_profile_and_dir(s) is .Some((sp, _dir)) {
+                let dst = if new_name.starts_with("/") {
+                    new_name.clone()
+                } else {
+                    let parent = remote_parent_dir(old_path)
+                    "${parent}/${new_name}"
+                }
+                match forge_ade_blood.core.ssh.sftp_rename(s.eng.data_dir, home, sp, old_path, dst) {
+                    .Ok(_) => {
+                        s.sftp_status_msg = "Renamed to ${new_name}"
+                        s.toast_message = s.sftp_status_msg.clone()
+                        s.toast_tone = .Success
+                        refresh_ssh_remote_files(mut s, home)
+                    }
+                    .Err(e) => {
+                        s.sftp_status_msg = "rename failed: $e"
+                        s.toast_message = s.sftp_status_msg.clone()
+                        s.toast_tone = .Danger
+                    }
+                }
+            }
+        }
+        other => return .Some(move other),
+    }
+    .None
+}

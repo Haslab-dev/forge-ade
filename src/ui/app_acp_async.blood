@@ -1,0 +1,391 @@
+namespace forge_ade_blood.ui
+
+// ACP driver mapping, async stream polling, disk session opener, and bot group stream scheduler.
+
+pub fn driver_from_agent_id(agent_id: str) -> str {
+    let id = forge_ade_blood.rakit.permission.to_lower_ascii(agent_id.trim())
+    if id.is_empty() || id.contains("internal") || id == "builtin" {
+        "builtin"
+    } else if id.contains("opencode") {
+        "opencode"
+    } else if id.contains("claude") {
+        "claude"
+    } else if id.contains("codex") {
+        "codex"
+    } else if id.contains("gemini") {
+        "gemini"
+    } else if id.contains("grok") {
+        "grok"
+    } else if id.contains("commandcode") || id == "cmd" {
+        "commandcode"
+    } else if id.contains("maki") {
+        "maki"
+    } else if id.contains("ohmypi") || id == "omp" {
+        "ohmypi"
+    } else if id == "pi" || id.contains("pi-agent") {
+        "pi"
+    } else if id.contains("antigravity") || id == "agy" {
+        "antigravity"
+    } else {
+        "builtin"
+    }
+}
+
+pub fn acp_blocks(turn: forge_ade_blood.rakit.acp.AcpTurnResult) -> Vec<forge_ade_blood.rakit.agent.ContentBlock> {
+    let blocks: Vec<forge_ade_blood.rakit.agent.ContentBlock> = []
+    if !turn.thinking.is_empty() {
+        blocks.push(forge_ade_blood.rakit.agent.ContentBlock { block_type: "thinking", text: turn.thinking.clone() })
+    }
+    for tc in turn.tool_calls {
+        blocks.push(forge_ade_blood.rakit.agent.ContentBlock {
+            block_type: "tool_call",
+            tool_call_id: tc.id.clone(),
+            name: tc.name.clone(),
+            arguments_json: tc.title.clone(),
+            text: tc.output_preview.clone(),
+            is_error: tc.status == "error" || tc.status == "failed",
+        })
+    }
+    if !turn.text.trim().is_empty() {
+        blocks.push(forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: turn.text.clone() })
+    }
+    blocks
+}
+
+pub fn apply_acp_progress(mut s: AppState, turn: forge_ade_blood.rakit.acp.AcpTurnResult) {
+    if !turn.remote_session_id.is_empty() {
+        s.acp_remote_session_id = turn.remote_session_id.clone()
+    }
+    let blocks = acp_blocks(turn)
+    if s.bot_stream_active {
+        if s.bot_stream_index < s.bot_sessions.len() && !s.bot_sessions[s.bot_stream_index].messages.is_empty() {
+            let mi = s.bot_sessions[s.bot_stream_index].messages.len() - 1
+            if s.bot_sessions[s.bot_stream_index].messages[mi].role == "assistant" {
+                s.bot_sessions[s.bot_stream_index].messages[mi].blocks = blocks
+            }
+        }
+        return
+    }
+    if s.eng.rakit.agents.get_session_index(s.active_session_id) is .Some(idx) {
+        if !s.streaming_msg_id.is_empty() {
+            for mi in 0..s.eng.rakit.agents.sessions[idx].messages.len() {
+                if s.eng.rakit.agents.sessions[idx].messages[mi].id == s.streaming_msg_id {
+                    s.eng.rakit.agents.sessions[idx].messages[mi].blocks = blocks.clone()
+                    break
+                }
+            }
+        }
+        s.eng.rakit.agents.sessions[idx].state = .Running
+    }
+}
+
+pub fn finish_acp_progress(mut s: AppState, turn: forge_ade_blood.rakit.acp.AcpTurnResult) needs { std.sys.Fs } {
+    apply_acp_progress(mut s, turn)
+    let reply_error = !turn.ok
+    if s.bot_stream_active {
+        if s.bot_stream_index < s.bot_sessions.len() && !s.bot_sessions[s.bot_stream_index].messages.is_empty() {
+            let mi = s.bot_sessions[s.bot_stream_index].messages.len() - 1
+            if reply_error {
+                s.bot_sessions[s.bot_stream_index].messages[mi].blocks = [
+                    forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: "Error: ${turn.error_msg}" },
+                ]
+            }
+            s.bot_sessions[s.bot_stream_index].state = if turn.ok { .Idle } else { .Error }
+        }
+        s.bot_stream_active = false
+        s.status_banner = if turn.ok { "Ready" } else { "Error" }
+        return
+    }
+    if s.eng.rakit.agents.get_session_index(s.active_session_id) is .Some(idx) {
+        s.eng.rakit.telemetry.record_turn(s.active_driver, !reply_error, 0)
+        if !reply_error && s.eng.rakit.goal.status == .Active {
+            let gst = s.eng.rakit.goal.inspect_output(turn.text)
+            if gst == .Completed {
+                s.toast_message = "Goal completed!"
+                s.toast_tone = .Success
+                s.status_banner = s.eng.rakit.goal.summary()
+            } else if gst == .Cancelled {
+                s.toast_message = "Goal cancelled"
+                s.toast_tone = .Info
+                s.status_banner = s.eng.rakit.goal.summary()
+            }
+        }
+        if reply_error && !s.streaming_msg_id.is_empty() {
+            for mi in 0..s.eng.rakit.agents.sessions[idx].messages.len() {
+                if s.eng.rakit.agents.sessions[idx].messages[mi].id == s.streaming_msg_id {
+                    s.eng.rakit.agents.sessions[idx].messages[mi].blocks = [
+                        forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: "Error: ${turn.error_msg}" },
+                    ]
+                    break
+                }
+            }
+        }
+        s.eng.rakit.agents.sessions[idx].state = if turn.ok { .Idle } else { .Error }
+        s.eng.rakit.agents.sessions[idx].prompt_tokens += turn.usage.input_tokens
+        s.eng.rakit.agents.sessions[idx].completion_tokens += turn.usage.output_tokens
+        if !turn.remote_session_id.is_empty() {
+            s.eng.rakit.agents.sessions[idx].remote_session_id = turn.remote_session_id.clone()
+        }
+    }
+    s.streaming_msg_id = ""
+    s.status_banner = if turn.ok { "Ready" } else { s.eng.rakit.acp.last_status.clone() }
+    s.eng.rakit.acp.save_blood_sessions() catch { _ => {} }
+    s.eng.rakit.agents.save() catch { _ => {} }
+}
+
+pub fn start_acp_turn(mut s: AppState, prompt: str, bot: bool) needs { std.sys.Fs, std.sys.Process } {
+    let cwd = if bot && s.bot_stream_index < s.bot_sessions.len() {
+        s.bot_sessions[s.bot_stream_index].folder.clone()
+    } else {
+        s.eng.workspace_root.clone()
+    }
+    let model = if s.eng.rakit.agents.get_session(s.active_session_id) is .Some(sess) && !sess.model.is_empty() {
+        sess.model.clone()
+    } else {
+        s.eng.rakit.llm.active_model()
+    }
+    let remote = if bot { "" } else { s.acp_remote_session_id.clone() }
+    s.bot_stream_active = bot
+    let started = s.eng.rakit.acp.start_prompt(s.active_driver, cwd, prompt, model, s.reasoning_effort, remote)
+    if !started {
+        let fail = forge_ade_blood.rakit.acp.AcpTurnResult { ok: false, error_msg: s.eng.rakit.acp.last_status.clone(), done: true }
+        finish_acp_progress(mut s, fail)
+        return
+    }
+    s.status_banner = "Working"
+    s.pending = .ContinueTurn
+}
+
+
+pub fn open_disk_session_now(
+    mut s: AppState,
+    session_id: str,
+    title: str,
+    workspace_path: str,
+    agent_id: str,
+) needs { std.sys.Fs, std.sys.Process } {
+    let bot_id = disk_session_bot_id(s, session_id)
+    if !s.force_agent_session_open && route_bot_session(mut s, session_id, bot_id) {
+        s.status_banner = "Bot session stays in Bots"
+        return
+    }
+    s.force_agent_session_open = false
+    let target_ws = forge_ade_blood.core.engine.normalize_ws_path(workspace_path)
+    if target_ws != forge_ade_blood.core.engine.normalize_ws_path(s.eng.workspace_root) {
+        s.eng.switch_workspace(target_ws.clone())
+        // Fast status-only refresh avoids blocking UI thread on log/branch/worktrees/diff when switching sessions.
+        s.pending = .RefreshGitStatusOnly
+    }
+    s.chat_follow_bottom = true
+    s.chat_up_offset_px = 0.0
+    s.chat_anchor_msg_idx = .None
+    // Fast path: already hydrated session in memory switches in <1ms without touching disk.
+    if s.eng.rakit.agents.get_session_index(session_id) is .Some(existing_idx) {
+        if s.eng.rakit.agents.sessions[existing_idx].messages.is_empty() {
+            let _ = s.eng.refresh_session_from_disk(session_id)
+        }
+        s.active_session_id = session_id.clone()
+        if s.eng.rakit.agents.get_session(session_id) is .Some(live) {
+            s.acp_remote_session_id = live.remote_session_id.clone()
+            s.active_driver = driver_from_agent_id(live.agent_id)
+            s.status_banner = "Opened: ${live.name}"
+        }
+        s.eng.remember_open_tab(session_id)
+        s.agent_pane = .Chat
+        s.mode = .Agent
+        return
+    }
+    // Direct path lookup from cached index avoids scanning all 958+ session JSON files!
+    let known_path = ""
+    for ds in s.eng.all_sessions {
+        if ds.id == session_id && !ds.file_path.is_empty() {
+            known_path = ds.file_path.clone()
+            break
+        }
+    }
+    let msgs = if !known_path.is_empty() {
+        forge_ade_blood.core.session_loader.load_session_messages_from_file(known_path, 48)
+    } else {
+        forge_ade_blood.core.session_loader.load_session_messages(
+            s.eng.data_dir,
+            target_ws,
+            session_id,
+            48,
+        )
+    }
+    let ns = s.eng.rakit.agents.create_session("orchestrator", target_ws, title.clone())
+    if s.eng.rakit.agents.get_session_index(ns.id) is .Some(idx) {
+        s.eng.rakit.agents.sessions[idx].id = session_id.clone()
+        s.eng.rakit.agents.sessions[idx].name = title.clone()
+        s.eng.rakit.agents.sessions[idx].bot_id = bot_id.clone()
+        s.eng.rakit.agents.sessions[idx].agent_id = agent_id.clone()
+        s.eng.rakit.agents.sessions[idx].messages = msgs
+    }
+    s.active_driver = driver_from_agent_id(agent_id)
+    if s.eng.rakit.agents.get_session(session_id) is .Some(live) {
+        if !live.remote_session_id.is_empty() {
+            s.acp_remote_session_id = live.remote_session_id.clone()
+        }
+    }
+    s.active_session_id = session_id.clone()
+    s.eng.remember_open_tab(session_id)
+    s.agent_pane = .Chat
+    s.mode = .Agent
+    s.status_banner = "Loaded: $title"
+}
+
+
+pub fn start_next_group_bot_stream(mut s: AppState, gi: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if gi >= s.eng.bots.groups.len() {
+        s.bot_async_active = false
+        s.bot_async_group_idx = .None
+        s.bot_async_queue = []
+        return
+    }
+    while !s.bot_async_queue.is_empty() {
+        let bid = s.bot_async_queue[0].clone()
+        let rest: Vec<str> = []
+        for qi in 1..s.bot_async_queue.len() { rest.push(s.bot_async_queue[qi].clone()) }
+        s.bot_async_queue = rest
+        if s.eng.bots.find_bot(bid) is .Some(b) {
+            if b.paused { continue }
+            let bot_model = if !b.model.trim().is_empty() { b.model.clone() } else { s.eng.rakit.llm.active_model() }
+            if s.eng.rakit.llm.active_profile() is .Some(prof) {
+                let wire: Vec<forge_ade_blood.rakit.llm.LLMMessage> = [
+                    forge_ade_blood.rakit.llm.LLMMessage { role: "system", content: b.system_prompt.clone() },
+                ]
+                let h_start = if s.eng.bots.groups[gi].messages.len() > 10 { s.eng.bots.groups[gi].messages.len() - 10 } else { 0 }
+                for hi in h_start..s.eng.bots.groups[gi].messages.len() {
+                    let hm = s.eng.bots.groups[gi].messages[hi]
+                    let role = if hm.sender_kind == "user" { "user" } else { "assistant" }
+                    wire.push(forge_ade_blood.rakit.llm.LLMMessage { role, content: "${hm.sender_name}: ${hm.content}" })
+                }
+                let rid = s.eng.bots.groups[gi].messages.len() + 1
+                s.eng.bots.groups[gi].messages.push(forge_ade_blood.core.bots.BotGroupMessage {
+                    id: "gm-${rid}",
+                    sender_id: b.id.clone(),
+                    sender_name: b.name.clone(),
+                    sender_kind: "bot",
+                    content: "",
+                })
+                s.eng.rakit.llm.start_stream_keyed("bot_grp", prof, bot_model, wire, 1024) catch {
+                    e => {
+                        let last_i = s.eng.bots.groups[gi].messages.len() - 1
+                        s.eng.bots.groups[gi].messages[last_i].content = "Error: ${forge_ade_blood.rakit.llm.format_llm_error(e)}"
+                        s.eng.bots.save() catch { _ => {} }
+                        continue
+                    }
+                }
+                s.bot_async_active = true
+                s.bot_async_group_idx = .Some(gi)
+                s.bot_async_bot_id = b.id.clone()
+                s.bot_async_bot_name = b.name.clone()
+                s.status_banner = "${b.name} replying…"
+                return
+            } else {
+                let rid = s.eng.bots.groups[gi].messages.len() + 1
+                s.eng.bots.groups[gi].messages.push(forge_ade_blood.core.bots.BotGroupMessage {
+                    id: "gm-${rid}",
+                    sender_id: b.id.clone(),
+                    sender_name: b.name.clone(),
+                    sender_kind: "bot",
+                    content: "Configure a provider in Settings to enable live group replies.",
+                })
+            }
+        }
+    }
+    s.eng.bots.save() catch { _ => {} }
+    s.bot_async_active = false
+    s.bot_async_group_idx = .None
+    s.status_banner = "Ready"
+}
+
+pub fn poll_async_llm_jobs(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let changed = false
+    if s.inline_ai_stream_active {
+        let resp = s.eng.rakit.llm.poll_stream_keyed("inline_ai")
+        if !resp.content.trim().is_empty() {
+            s.inline_ai_proposed = resp.content.trim()
+            changed = true
+        }
+        if resp.done {
+            s.eng.rakit.llm.clear_stream_keyed("inline_ai")
+            s.inline_ai_stream_active = false
+            s.inline_ai_loading = false
+            changed = true
+        }
+    }
+    if s.studio_stream_active {
+        let resp = s.eng.rakit.llm.poll_stream_keyed("studio_gen")
+        if resp.done {
+            let reply = resp.content
+            let intent = s.studio_stream_intent.clone()
+            s.eng.rakit.llm.clear_stream_keyed("studio_gen")
+            s.studio_stream_active = false
+            s.studio_generating = false
+            s.studio_stream_intent = ""
+            if forge_ade_blood.core.studio.extract_html_from_reply(reply) is .Some(html_doc) {
+                let slug = "studio-${s.eng.studio.assets.len() + 1}"
+                let saved_path = forge_ade_blood.core.studio.save_bundle_html(s.eng.data_dir, slug, intent, html_doc)
+                s.eng.studio.load()
+                for ai in 0..s.eng.studio.assets.len() {
+                    if s.eng.studio.assets[ai].path == saved_path {
+                        s.studio_selected_idx = ai
+                        break
+                    }
+                }
+                s.studio_source_text = html_doc
+                s.studio_loaded_path = ""
+                s.studio_chat_messages.push(("assistant", "Created v1 ${intent} artifact at `${saved_path}` and loaded it into the live WKWebView player."))
+            } else {
+                s.studio_chat_messages.push(("assistant", reply))
+            }
+            changed = true
+        }
+    }
+    if s.bot_async_active {
+        if s.bot_async_group_idx is .Some(gi) {
+            let resp = s.eng.rakit.llm.poll_stream_keyed("bot_grp")
+            if gi < s.eng.bots.groups.len() && !s.eng.bots.groups[gi].messages.is_empty() {
+                let last_i = s.eng.bots.groups[gi].messages.len() - 1
+                if !resp.content.is_empty() {
+                    s.eng.bots.groups[gi].messages[last_i].content = resp.content.clone()
+                    changed = true
+                }
+            }
+            if resp.done {
+                s.eng.rakit.llm.clear_stream_keyed("bot_grp")
+                s.eng.bots.save() catch { _ => {} }
+                start_next_group_bot_stream(mut s, gi)
+                changed = true
+            }
+        } else {
+            let resp = s.eng.rakit.llm.poll_stream_keyed("bot_dm")
+            let idx = s.bot_async_dm_idx
+            if idx < s.bot_sessions.len() && !s.bot_sessions[idx].messages.is_empty() {
+                let mi = s.bot_sessions[idx].messages.len() - 1
+                if !resp.content.is_empty() {
+                    s.bot_sessions[idx].messages[mi].blocks = [
+                        forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: resp.content.clone() },
+                    ]
+                    changed = true
+                }
+                if resp.done {
+                    s.eng.rakit.llm.clear_stream_keyed("bot_dm")
+                    s.bot_sessions[idx].state = .Idle
+                    s.bot_async_active = false
+                    s.status_banner = "Ready"
+                    changed = true
+                }
+            } else if resp.done {
+                s.eng.rakit.llm.clear_stream_keyed("bot_dm")
+                s.bot_async_active = false
+                s.status_banner = "Ready"
+                changed = true
+            }
+        }
+    }
+    changed
+}
+
+

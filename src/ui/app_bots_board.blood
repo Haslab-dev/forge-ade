@@ -1,0 +1,865 @@
+namespace forge_ade_blood.ui
+
+// Domain reducer & host pending executor: Mode Bots, Group Chat, Automations, Secrets Vault & Kanban Board.
+
+pub fn reduce_bots_board_msg(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Msg> {
+    let _ = cmds
+    match move msg {
+        .SetBotsNavTab { tab } => {
+            s.bots_nav_tab = tab
+            s.show_create_bot_modal = false
+        }
+        .ToggleCreateBotModal => s.show_create_bot_modal = !s.show_create_bot_modal,
+        .SetBoardViewMode { view_mode } => s.board_view_mode = view_mode,
+        .SetBoardSearch { value } => s.board_search = value,
+        .SelectBotGroup { group_id } => {
+            s.active_group_id = group_id.clone()
+            s.bots_nav_tab = .Chat
+            for g in s.eng.bots.groups {
+                if g.id == group_id && !g.lead_bot_id.is_empty() {
+                    s.active_bot_id = g.lead_bot_id.clone()
+                    break
+                }
+            }
+        }
+        .ScheduleRailPopoverClose => {
+            s.rail_popover_close_gen += 1
+            cmds.after(std.time.millis(220), Msg.RailPopoverCloseTick { gen: s.rail_popover_close_gen })
+        }
+        .SetSettingsUsageGroup { group } => s.settings_usage_group = group,
+        .SetBotModelBound { bot_id, provider_id, model_id } => {
+            let _ = s.bot_isolation.set_bot_model(bot_id.clone(), provider_id.clone(), model_id.clone())
+            for bi in 0..s.eng.bots.bots.len() {
+                if s.eng.bots.bots[bi].id == bot_id {
+                    s.eng.bots.bots[bi].provider = provider_id.clone()
+                    s.eng.bots.bots[bi].model = model_id.clone()
+                    break
+                }
+            }
+            s.pending = .SaveBots
+        }
+        .ApproveGroupAction { group_id, msg_id, approve } => s.pending = .ApproveGroupAction { group_id, msg_id, approve },
+        .CompactBotSession => {
+            if s.eng.bots.find_bot(s.active_bot_id) is .Some(b) {
+                for i in 0..s.bot_sessions.len() {
+                    if (!b.home_session_id.is_empty() && s.bot_sessions[i].id == b.home_session_id) || s.bot_sessions[i].name == b.name {
+                        let n = s.bot_sessions[i].messages.len()
+                        if n > 6 {
+                            let kept: Vec<forge_ade_blood.rakit.agent.AgentMessage> = []
+                            kept.push(forge_ade_blood.rakit.agent.AgentMessage.assistant_text("bot-cmp-${n}", "[Compacted ${n - 4} earlier messages in ${b.name}'s thread]"))
+                            for mi in (n - 4)..n {
+                                kept.push(s.bot_sessions[i].messages[mi].clone())
+                            }
+                            s.bot_sessions[i].messages = kept
+                            s.toast_message = "Compacted ${b.name} thread"
+                            s.toast_tone = .Info
+                        } else {
+                            s.toast_message = "Thread already compact"
+                            s.toast_tone = .Info
+                        }
+                        break
+                    }
+                }
+            }
+        }
+        .ResetBotSession => {
+            if s.eng.bots.find_bot(s.active_bot_id) is .Some(b) {
+                for i in 0..s.bot_sessions.len() {
+                    if (!b.home_session_id.is_empty() && s.bot_sessions[i].id == b.home_session_id) || s.bot_sessions[i].name == b.name {
+                        s.bot_sessions[i].messages.clear()
+                        s.bot_sessions[i].state = .Idle
+                        s.toast_message = "Reset ${b.name} session"
+                        s.toast_tone = .Info
+                        break
+                    }
+                }
+            }
+        }
+        .SetAutoSubtab { tab } => {
+            s.auto_subtab = tab.clone()
+            if tab == "secrets" { s.pending = .AutoLoadSecrets }
+        }
+        .CreateAutomationFromTemplate { template_id } => {
+            for tp in forge_ade_blood.core.integrations.builtin_automation_templates() {
+                if tp.id == template_id {
+                    let sid = "sched-${s.eng.integrations.schedules.len() + 1}-${tp.id}"
+                    s.eng.integrations.schedules.push(forge_ade_blood.core.integrations.ScheduleItem {
+                        id: sid,
+                        session_id: s.active_session_id.clone(),
+                        prompt: tp.prompt.clone(),
+                        status: "active",
+                        next_run: tp.cron_expr.clone(),
+                        task_id: "",
+                    })
+                    s.auto_subtab = "schedules"
+                    s.toast_message = "Created automation: ${tp.title}"
+                    s.toast_tone = .Success
+                    s.pending = .SaveSchedulesDisk
+                    break
+                }
+            }
+        }
+        .AutoBuilderAddStep { kind } => {
+            if s.auto_builder_steps.len() < 12 {
+                s.auto_builder_steps.push(kind)
+            }
+        }
+        .AutoBuilderRemoveStep { index } => {
+            if index < s.auto_builder_steps.len() && s.auto_builder_steps.len() > 1 {
+                let next_s: Vec<str> = []
+                for si in 0..s.auto_builder_steps.len() {
+                    if si != index { next_s.push(s.auto_builder_steps[si].clone()) }
+                }
+                s.auto_builder_steps = next_s
+            }
+        }
+        .AutoBuilderSetCron { value } => s.auto_builder_cron = value,
+        .AutoBuilderSetPrompt { value } => s.auto_builder_prompt = value,
+        .AutoBuilderSave => {
+            let pr = s.auto_builder_prompt.trim()
+            if !pr.is_empty() {
+                let steps_csv = ""
+                for si in 0..s.auto_builder_steps.len() {
+                    if si > 0 { steps_csv.push(" -> ") }
+                    steps_csv.push(s.auto_builder_steps[si].clone())
+                }
+                let cron_n = forge_ade_blood.core.integrations.parse_natural_cron(s.auto_builder_cron)
+                let sid = "sched-pipe-${s.eng.integrations.schedules.len() + 1}"
+                s.eng.integrations.schedules.push(forge_ade_blood.core.integrations.ScheduleItem {
+                    id: sid,
+                    session_id: s.active_session_id.clone(),
+                    prompt: "[${steps_csv}] ${pr}",
+                    status: "active",
+                    next_run: cron_n,
+                    task_id: "",
+                })
+                s.auto_builder_prompt = ""
+                s.auto_subtab = "schedules"
+                s.toast_message = "Saved pipeline automation"
+                s.toast_tone = .Success
+                s.pending = .SaveSchedulesDisk
+            }
+        }
+        .AutoSetSecretKeyDraft { value } => s.auto_secret_key_draft = value,
+        .AutoSetSecretValDraft { value } => s.auto_secret_val_draft = value,
+        .AutoSaveSecret => {
+            let k = s.auto_secret_key_draft.trim()
+            let v_sec = s.auto_secret_val_draft.clone()
+            if !k.is_empty() && !v_sec.is_empty() {
+                s.auto_secret_key_draft = ""
+                s.auto_secret_val_draft = ""
+                s.pending = .AutoSaveSecret { key: k, value: v_sec }
+            }
+        }
+        .AutoDeleteSecret { key } => s.pending = .AutoDeleteSecret { key },
+        .AddSettingsSchedule => {
+            let nm = s.settings_sched_name.trim()
+            if !nm.is_empty() {
+                s.eng.integrations.schedules.push(forge_ade_blood.core.integrations.ScheduleItem {
+                    id: nm,
+                    prompt: s.settings_sched_prompt.trim(),
+                    status: "active",
+                    next_run: forge_ade_blood.core.integrations.parse_natural_cron(s.settings_sched_cron),
+                })
+                s.settings_sched_name = ""
+                s.settings_sched_prompt = ""
+                s.toast_message = "Schedule added & saved"
+                s.toast_tone = .Success
+                s.pending = .SaveSchedulesDisk
+            }
+        }
+        .DeleteSettingsSchedule { id } => {
+            let next: Vec<forge_ade_blood.core.integrations.ScheduleItem> = []
+            for sc in s.eng.integrations.schedules {
+                if sc.id != id { next.push(sc.clone()) }
+            }
+            s.eng.integrations.schedules = next
+            s.pending = .SaveSchedulesDisk
+        }
+        .ToggleSettingsSchedule { id } => {
+            for i in 0..s.eng.integrations.schedules.len() {
+                if s.eng.integrations.schedules[i].id == id {
+                    let was_paused = s.eng.integrations.schedules[i].status == "paused" || s.eng.integrations.schedules[i].status == "disabled"
+                    s.eng.integrations.schedules[i].status = if was_paused { "active" } else { "paused" }
+                    break
+                }
+            }
+            s.pending = .SaveSchedulesDisk
+        }
+        .RunSettingsScheduleNow { id } => s.pending = .RunScheduleNow { id },
+        .SetChatFollowBottom { follow } => {
+            s.chat_follow_bottom = follow
+            if follow {
+                s.chat_up_offset_px = 0.0
+                s.chat_anchor_msg_idx = .None
+            }
+        }
+        .SetTaskColumn { column } => s.task_column_draft = column,
+        .CreateTaskFromModal { start_now } => {
+            if !s.board_draft.trim().is_empty() {
+                let t = s.eng.board.add_task(s.board_draft, s.task_column_draft, s.task_priority_draft, s.eng.workspace_root)
+                s.board_draft = ""
+                s.active_modal = .None
+                s.pending_queue.push(.SaveBoard)
+                if start_now {
+                    s.pending_queue.push(.StartBoardTask { task_id: t.id.clone() })
+                }
+            }
+        }
+        .SetGroupNameDraft { value } => s.group_name_draft = value,
+        .SetGroupLeadDraft { bot_id } => s.group_lead_draft = bot_id,
+        .AddBotGroup => {
+            if !s.group_name_draft.trim().is_empty() {
+                let gid = "grp-${s.eng.bots.groups.len() + 1}"
+                let lead = if !s.group_lead_draft.is_empty() {
+                    s.group_lead_draft.clone()
+                } else if !s.eng.bots.bots.is_empty() {
+                    s.eng.bots.bots[0].id.clone()
+                } else {
+                    ""
+                }
+                let members: Vec<str> = []
+                if !lead.is_empty() { members.push(lead.clone()) }
+                for b in s.eng.bots.bots {
+                    if b.id != lead {
+                        members.push(b.id.clone())
+                    }
+                }
+                s.eng.bots.groups.push(forge_ade_blood.core.bots.BotGroup {
+                    id: gid.clone(),
+                    name: s.group_name_draft.trim(),
+                    lead_bot_id: lead,
+                    member_bot_ids: members,
+                    who_answers: "lead",
+                    before_act: "ask",
+                    max_handoffs: 4,
+                    messages: [],
+                })
+                s.active_group_id = gid
+                s.group_name_draft = ""
+                s.active_modal = .None
+                s.pending = .SaveBots
+            }
+        }
+        .ToggleAutoSave => {
+            s.eng.settings.auto_save = !s.eng.settings.auto_save
+            s.pending = .SaveUiPrefs
+        }
+        .ToggleBotsDetail => s.bots_detailed = !s.bots_detailed,
+        .SetBotsInspectorTab { tab } => s.bots_inspector_tab = tab,
+        .OpenBotTask { session_id } => {
+            let sid = session_id.clone()
+            s.selected_bot_task_id = sid.clone()
+            s.selected_bot_task_step = ""
+            s.show_bot_task_modal = true
+            s.pending = .LoadBotTaskModal { session_id: sid }
+        }
+        .CloseBotTaskModal => {
+            s.show_bot_task_modal = false
+            s.selected_bot_task_id = ""
+            s.selected_bot_task_step = ""
+        }
+        .SelectBotTaskStep { step_key } => s.selected_bot_task_step = step_key,
+        .OpenNewBotTask => {
+            s.bots_nav_tab = .Chat
+            s.bot_msg_draft = "Run a background task: "
+        }
+        .SetBotProfileEdit { value } => s.bot_profile_edit_prompt = value,
+        .SaveBotsProfile => {
+            if s.eng.bots.find_bot(s.active_bot_id) is .Some(b) {
+                let _ = s.eng.bots.update_bot_profile(
+                    b.id,
+                    b.name,
+                    b.role,
+                    s.bot_profile_edit_prompt,
+                    b.limitations,
+                    b.workspace_path,
+                    b.agent_id,
+                    b.provider,
+                    b.model,
+                    b.reasoning_effort,
+                    b.avatar,
+                )
+                s.toast_message = "Bot profile saved"
+                s.toast_tone = .Success
+                s.pending = .SaveBots
+            }
+        }
+        .ToggleBotPaused { bot_id } => {
+            let paused = s.eng.bots.toggle_paused(bot_id)
+            s.toast_message = if paused { "Bot paused" } else { "Bot resumed" }
+            s.toast_tone = .Info
+            s.pending = .SaveBots
+        }
+        .RequestDeleteBot { bot_id } => s.bot_confirm_delete_id = bot_id,
+        .CancelDeleteBot => s.bot_confirm_delete_id = "",
+        .DeleteBot { bot_id } => {
+            s.bot_confirm_delete_id = ""
+            if s.eng.bots.delete_bot(bot_id) {
+                if s.active_bot_id == bot_id {
+                    s.active_bot_id = if !s.eng.bots.bots.is_empty() { s.eng.bots.bots[0].id.clone() } else { "" }
+                }
+                s.toast_message = "Bot deleted"
+                s.toast_tone = .Info
+                s.pending = .SaveBots
+            }
+        }
+        .NewTaskInProject { name, dir } => {
+            s.context_menu_kind = ""
+            s.pending = .NewTaskInProject { name, dir }
+        }
+        .SelectBot { bot_id } => {
+            s.active_bot_id = bot_id.clone()
+            s.active_group_id = ""
+            s.bots_nav_tab = .Chat
+            s.bots_inspector_tab = .Tasks
+            s.mode = .Bots
+            s.show_bot_task_modal = false
+            s.selected_bot_task_id = ""
+            if s.eng.bots.find_bot(bot_id) is .Some(b) {
+                s.bot_profile_edit_prompt = b.system_prompt.clone()
+                if !b.model.is_empty() {
+                    let _ = s.bot_isolation.set_bot_model(b.id, b.provider, b.model)
+                }
+                s.bot_isolation.mark_hydrated(b.id)
+            }
+            if bot_history_ready(s, bot_id) {
+                apply_cached_bot_history(mut s, bot_id)
+            } else {
+                s.pending = .LoadBotHistory { bot_id }
+            }
+        }
+        .StartBotChat { bot_id } => s.pending = .StartBotChat { bot_id },
+        .SetBotMsgDraft { value } => s.bot_msg_draft = value,
+        .SendBotPrompt => {
+            if !s.bot_msg_draft.trim().is_empty() {
+                s.status_banner = "Working"
+                s.pending = .SendBotPrompt
+            }
+        }
+        .SetBotNameDraft { value } => s.bot_name_draft = value,
+        .SetBotRoleDraft { value } => s.bot_role_draft = value,
+        .SetBotPromptDraft { value } => s.bot_prompt_draft = value,
+        .SetBotWorkspaceDraft { value } => s.bot_workspace_draft = value,
+        .SetBotModelDraft { value } => s.bot_model_draft = value,
+        .SetBotLimitationsDraft { value } => s.bot_limitations_draft = value,
+        .SetBotAvatarDraft { value } => s.bot_avatar_draft = value,
+        .AddBot => {
+            if !s.bot_name_draft.trim().is_empty() {
+                let b = s.eng.bots.add_bot(s.bot_name_draft, s.bot_role_draft, s.bot_prompt_draft)
+                for bi in 0..s.eng.bots.bots.len() {
+                    if s.eng.bots.bots[bi].id == b.id {
+                        if !s.bot_workspace_draft.trim().is_empty() { s.eng.bots.bots[bi].workspace_path = s.bot_workspace_draft.trim() }
+                        if !s.bot_model_draft.trim().is_empty() { s.eng.bots.bots[bi].model = s.bot_model_draft.trim() }
+                        if !s.bot_limitations_draft.trim().is_empty() { s.eng.bots.bots[bi].limitations = s.bot_limitations_draft.trim() }
+                        if !s.bot_avatar_draft.trim().is_empty() { s.eng.bots.bots[bi].avatar = s.bot_avatar_draft.trim() }
+                        break
+                    }
+                }
+                s.pending = .SaveBots
+                s.active_bot_id = b.id.clone()
+                s.bot_name_draft = ""
+                s.bot_role_draft = ""
+                s.bot_prompt_draft = ""
+                s.bot_workspace_draft = ""
+                s.bot_model_draft = ""
+                s.bot_limitations_draft = ""
+                s.bot_avatar_draft = ""
+                s.show_create_bot_modal = false
+            }
+        }
+        .CycleGroupPolicy { group_id, field } => {
+            for gi in 0..s.eng.bots.groups.len() {
+                if s.eng.bots.groups[gi].id == group_id {
+                    if field == "who_answers" {
+                        let cur = s.eng.bots.groups[gi].who_answers
+                        s.eng.bots.groups[gi].who_answers = if cur == "lead" { "mention_only" } else if cur == "mention_only" || cur == "mention" { "all" } else { "lead" }
+                    } else if field == "before_act" {
+                        let cur = s.eng.bots.groups[gi].before_act
+                        s.eng.bots.groups[gi].before_act = if cur == "ask" { "auto" } else { "ask" }
+                    } else if field == "max_handoffs" {
+                        let cur = s.eng.bots.groups[gi].max_handoffs
+                        s.eng.bots.groups[gi].max_handoffs = if cur == 1 { 3 } else if cur == 3 { 5 } else if cur == 5 { 0 } else { 1 }
+                    }
+                    s.pending = .SaveBots
+                    break
+                }
+            }
+        }
+        .AddBotToGroup { group_id, bot_id } => {
+            for gi in 0..s.eng.bots.groups.len() {
+                if s.eng.bots.groups[gi].id == group_id {
+                    let exists = false
+                    for m in s.eng.bots.groups[gi].member_bot_ids { if m == bot_id { exists = true; break } }
+                    if !exists {
+                        s.eng.bots.groups[gi].member_bot_ids.push(bot_id)
+                        s.pending = .SaveBots
+                    }
+                    break
+                }
+            }
+        }
+        .RemoveBotFromGroup { group_id, bot_id } => {
+            for gi in 0..s.eng.bots.groups.len() {
+                if s.eng.bots.groups[gi].id == group_id {
+                    let next_m: Vec<str> = []
+                    for m in s.eng.bots.groups[gi].member_bot_ids {
+                        if m != bot_id { next_m.push(m.clone()) }
+                    }
+                    s.eng.bots.groups[gi].member_bot_ids = next_m
+                    s.pending = .SaveBots
+                    break
+                }
+            }
+        }
+        .SetBoardDraft { value } => s.board_draft = value,
+        .AddBoardTask => {
+            if !s.board_draft.trim().is_empty() {
+                let col_st = if s.task_column_draft.trim().is_empty() { "todo" } else { s.task_column_draft.clone() }
+                let _ = s.eng.board.add_task(s.board_draft, col_st, s.task_priority_draft, s.eng.workspace_root)
+                s.pending = .SaveBoard
+                s.board_draft = ""
+            }
+        }
+        .OpenNewTaskInCol { status } => {
+            s.task_column_draft = status
+            s.board_draft = ""
+            s.active_modal = .NewTask
+        }
+        .MoveBoardTask { id, status } => {
+            let _ = s.eng.board.move_task(id, status)
+            s.pending = .SaveBoard
+        }
+        .StartBoardTask { id } => s.pending = .StartBoardTask { task_id: id },
+        .DeleteBoardTask { id } => {
+            let _ = s.eng.board.delete_task(id)
+            if s.active_modal == .EditTask { s.active_modal = .None }
+            s.toast_message = "Task deleted"
+            s.toast_tone = .Info
+            s.pending = .SaveBoard
+        }
+        .ToggleBotsSidebar => s.bots_left_sidebar_hidden = !s.bots_left_sidebar_hidden,
+        .ToggleBotsInspector => s.bots_inspector_open = !s.bots_inspector_open,
+        .SetBotsDetail { detailed } => s.bots_detailed = detailed,
+        .OpenEditTask { id } => {
+            for t in s.eng.board.tasks {
+                if t.id == id || t.key == id {
+                    s.board_edit_id = t.id.clone()
+                    s.board_edit_title = t.title.clone()
+                    s.board_edit_desc = t.description.clone()
+                    s.board_edit_priority = t.priority.clone()
+                    s.board_edit_status = t.status.clone()
+                    s.board_edit_labels = std.text.join(t.labels, ", ")
+                    s.board_edit_assignee = t.assignee.clone()
+                    s.board_edit_branch = t.branch.clone()
+                    s.active_modal = .EditTask
+                    break
+                }
+            }
+        }
+        .SetBoardEditTitle { value } => s.board_edit_title = value,
+        .SetBoardEditDesc { value } => s.board_edit_desc = value,
+        .SetBoardEditStatus { status } => s.board_edit_status = status,
+        .SetBoardEditLabels { value } => s.board_edit_labels = value,
+        .SetBoardEditAssignee { value } => s.board_edit_assignee = value,
+        .SaveBoardTaskEdit => {
+            if s.eng.board.update_task(
+                s.board_edit_id,
+                s.board_edit_title,
+                s.board_edit_desc,
+                s.board_edit_priority,
+                s.board_edit_status,
+            ) {
+                let _ = s.eng.board.update_task_meta(
+                    s.board_edit_id,
+                    s.board_edit_labels,
+                    s.board_edit_assignee,
+                    s.board_edit_branch,
+                )
+                s.active_modal = .None
+                s.toast_message = "Board task updated"
+                s.toast_tone = .Success
+                s.pending = .SaveBoard
+            }
+        }
+        other => return .Some(move other),
+    }
+    .None
+}
+
+pub fn exec_bots_board_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal.LivePtyPool, move action: PendingAction) -> Option<PendingAction> needs { std.sys.Env, std.sys.Fs, std.sys.Process, pty.PtySys, std.os.Libc, forge_ade_blood.core.wkwebview.WkWebViewSys } {
+    let _ = ptys
+    match move action {
+        .SaveSchedulesDisk => {
+            s.eng.integrations.save_schedules()
+        }
+        .NewTaskInProject { name, dir } => {
+            let target = if name == "General" { "" } else { forge_ade_blood.core.engine.normalize_ws_path(dir) }
+            if target != forge_ade_blood.core.engine.normalize_ws_path(s.eng.workspace_root) {
+                s.eng.switch_workspace(target.clone())
+                s.pending = .RefreshGit
+            }
+            let ns = s.eng.rakit.agents.create_session("orchestrator", target, "")
+            s.active_session_id = ns.id.clone()
+            s.eng.remember_open_tab(ns.id)
+            s.mode = .Agent
+            s.agent_pane = .Chat
+            s.prompt_draft = ""
+            s.status_banner = "New task in ${if name.is_empty() { workspace_leaf(target) } else { name.clone() }}"
+        }
+        .SendBotPrompt => {
+            let prompt = std.mem.take(mut s.bot_msg_draft)
+            if !s.active_group_id.is_empty() {
+                let gidx: Option<u64> = .None
+                for i in 0..s.eng.bots.groups.len() {
+                    if s.eng.bots.groups[i].id == s.active_group_id {
+                        gidx = .Some(i)
+                        break
+                    }
+                }
+                if gidx is .Some(gi) {
+                    let next_id = s.eng.bots.groups[gi].messages.len() + 1
+                    s.eng.bots.groups[gi].messages.push(forge_ade_blood.core.bots.BotGroupMessage {
+                        id: "gm-${next_id}",
+                        sender_id: "user",
+                        sender_name: "You",
+                        sender_kind: "user",
+                        content: prompt.clone(),
+                    })
+                    let members: Vec<str> = []
+                    for mid in s.eng.bots.groups[gi].member_bot_ids { members.push(mid.clone()) }
+                    if members.is_empty() && !s.eng.bots.groups[gi].lead_bot_id.is_empty() {
+                        members.push(s.eng.bots.groups[gi].lead_bot_id.clone())
+                    }
+                    let targets = forge_ade_blood.core.bot_router.route_group_message(
+                        s.eng.bots.bots,
+                        members,
+                        prompt,
+                    )
+                    // Honor `who_answers`: `lead` | `mention_only` | `all`.
+                    let chosen: Vec<str> = []
+                    let mentions = forge_ade_blood.core.bot_router.extract_mentions(prompt)
+                    if s.eng.bots.groups[gi].who_answers == "mention_only" && mentions.is_empty() {
+                        chosen = []
+                    } else if s.eng.bots.groups[gi].who_answers == "lead"
+                        && mentions.is_empty()
+                        && !s.eng.bots.groups[gi].lead_bot_id.is_empty()
+                    {
+                        chosen.push(s.eng.bots.groups[gi].lead_bot_id.clone())
+                    } else {
+                        chosen = targets
+                    }
+                    let cap = if chosen.len() > s.eng.bots.groups[gi].max_handoffs && s.eng.bots.groups[gi].max_handoffs > 0 {
+                        s.eng.bots.groups[gi].max_handoffs
+                    } else {
+                        chosen.len()
+                    }
+                    let queued_bots: Vec<str> = []
+                    for ti in 0..cap {
+                        queued_bots.push(chosen[ti].clone())
+                    }
+                    if s.eng.bots.groups[gi].before_act == "ask" && !queued_bots.is_empty() {
+                        let names = ""
+                        for qbi in 0..queued_bots.len() {
+                            if qbi > 0 { names.push(", ") }
+                            let bn = if s.eng.bots.find_bot(queued_bots[qbi]) is .Some(bt) { bt.name.clone() } else { queued_bots[qbi].clone() }
+                            names.push(bn)
+                        }
+                        let apr_mid = "gm-apr-${s.eng.bots.groups[gi].messages.len() + 1}"
+                        s.eng.bots.groups[gi].messages.push(forge_ade_blood.core.bots.BotGroupMessage {
+                            id: apr_mid.clone(),
+                            sender_id: "system",
+                            sender_name: "Group Policy",
+                            sender_kind: "system",
+                            for_bot_id: queued_bots[0].clone(),
+                            content: "",
+                            approval: .Some(forge_ade_blood.core.bots.BotGroupApproval {
+                                id: "apr-${apr_mid}",
+                                title: "Approve action for ${names}?",
+                                summary: "Group `beforeAct` is set to `ask`. Approve to run: ${forge_ade_blood.core.fsutil.clip_ellipsis(prompt, 120)}",
+                                task_prompt: prompt.clone(),
+                                bot_id: queued_bots[0].clone(),
+                                resolved: false,
+                                decision: "",
+                            }),
+                        })
+                        let _ = try s.eng.bots.save()
+                        s.status_banner = "Awaiting group approval"
+                    } else {
+                        s.bot_async_queue = queued_bots
+                        s.bot_async_group_prompt = prompt.clone()
+                        start_next_group_bot_stream(mut s, gi)
+                    }
+                }
+                return .None
+            }
+            if s.eng.bots.find_bot(s.active_bot_id) is .Some(b) {
+                let b_idx: Option<u64> = .None
+                for i in 0..s.bot_sessions.len() {
+                    if (!b.home_session_id.is_empty() && s.bot_sessions[i].id == b.home_session_id) || s.bot_sessions[i].name == b.name {
+                        b_idx = .Some(i)
+                        break
+                    }
+                }
+                if b_idx is .None {
+                    let ws = if !b.workspace_path.is_empty() { b.workspace_path.clone() } else { s.eng.workspace_root.clone() }
+                    let sid = if !b.home_session_id.is_empty() { b.home_session_id.clone() } else { "bot-${b.id}" }
+                    s.bot_sessions.push(forge_ade_blood.rakit.agent.Session {
+                        id: sid,
+                        name: b.name.clone(),
+                        role: .Orchestrator,
+                        folder: ws,
+                        system_prompt: b.system_prompt.clone(),
+                        messages: [],
+                        todos: [],
+                    })
+                    b_idx = .Some(s.bot_sessions.len() - 1)
+                }
+                if b_idx is .Some(idx) {
+                    s.bot_sessions[idx].state = .Running
+                    let has_user = false
+                    if !s.bot_sessions[idx].messages.is_empty() {
+                        let last = s.bot_sessions[idx].messages[s.bot_sessions[idx].messages.len() - 1]
+                        if last.role == "assistant" && s.bot_sessions[idx].messages.len() >= 2 {
+                            let prev = s.bot_sessions[idx].messages[s.bot_sessions[idx].messages.len() - 2]
+                            if prev.role == "user" && prev.text() == prompt { has_user = true }
+                        }
+                    }
+                    if !has_user {
+                        let n = s.bot_sessions[idx].messages.len()
+                        s.bot_sessions[idx].messages.push(forge_ade_blood.rakit.agent.AgentMessage.user_text("bu-${n + 1}", prompt.clone()))
+                        s.bot_sessions[idx].messages.push(forge_ade_blood.rakit.agent.AgentMessage.assistant_text("ba-${n + 2}", ""))
+                    }
+                    s.bot_stream_index = idx
+                    if s.active_driver == "builtin" {
+                        if s.eng.rakit.llm.active_profile() is .Some(prof) {
+                            let wire = s.bot_sessions[idx].to_llm_messages("")
+                            let bot_model = if !b.model.trim().is_empty() { b.model.clone() } else { s.eng.rakit.llm.active_model() }
+                            s.eng.rakit.llm.start_stream_keyed("bot_dm", prof, bot_model, wire, 4096) catch {
+                                e => {
+                                    let mi = s.bot_sessions[idx].messages.len() - 1
+                                    s.bot_sessions[idx].messages[mi].blocks = [
+                                        forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: "Error: ${forge_ade_blood.rakit.llm.format_llm_error(e)}" },
+                                    ]
+                                    s.bot_sessions[idx].state = .Idle
+                                    s.status_banner = "Ready"
+                                    return .None
+                                }
+                            }
+                            s.bot_async_active = true
+                            s.bot_async_group_idx = .None
+                            s.bot_async_dm_idx = idx
+                            s.status_banner = "Streaming"
+                        } else {
+                            let mi = s.bot_sessions[idx].messages.len() - 1
+                            s.bot_sessions[idx].messages[mi].blocks = [
+                                forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: "Error: No active provider configured." },
+                            ]
+                            s.bot_sessions[idx].state = .Idle
+                            s.status_banner = "Ready"
+                        }
+                    } else {
+                        start_acp_turn(mut s, prompt, true)
+                    }
+                }
+            }
+        }
+        .LoadBotHistory { bot_id } => {
+            if s.eng.bots.find_bot(bot_id) is .Some(b) {
+                if bot_history_ready(s, b.id) {
+                    apply_cached_bot_history(mut s, b.id)
+                    return .None
+                }
+                // Fast O(N) in-memory index lookup first, falling back to fast 8KB-header probe (100x faster than 900KB parse)
+                let indexed_tasks = forge_ade_blood.core.session_loader.list_bot_tasks_from_index(s.eng.all_sessions, b.id, 16)
+                s.bot_inspector_tasks = if !indexed_tasks.is_empty() {
+                    indexed_tasks
+                } else {
+                    forge_ade_blood.core.session_loader.list_bot_task_summaries(s.eng.data_dir, b.id, 16)
+                }
+                s.bot_tasks_loaded_for = b.id.clone()
+                for sess in s.bot_sessions {
+                    if ((!b.home_session_id.is_empty() && sess.id == b.home_session_id) || sess.name == b.name) && !sess.messages.is_empty() {
+                        store_bot_history_cache(mut s, b.id, sess.messages.clone(), s.bot_inspector_tasks.clone())
+                        return .None
+                    }
+                }
+                if b.home_session_id.is_empty() {
+                    store_bot_history_cache(mut s, b.id, [], s.bot_inspector_tasks.clone())
+                    return .None
+                }
+                let home_file = ""
+                let home_model = ""
+                for ds in s.eng.all_sessions {
+                    if ds.id == b.home_session_id {
+                        home_file = ds.file_path.clone()
+                        home_model = ds.model.clone()
+                        break
+                    }
+                }
+                let msgs = if !home_file.is_empty() {
+                    forge_ade_blood.core.session_loader.load_session_messages_from_file(home_file, 80)
+                } else {
+                    forge_ade_blood.core.session_loader.load_bot_dm_messages(
+                        s.eng.data_dir,
+                        b.id,
+                        b.home_session_id,
+                        b.workspace_path,
+                        80,
+                    )
+                }
+                store_bot_history_cache(mut s, b.id, msgs.clone(), s.bot_inspector_tasks.clone())
+                if msgs.is_empty() { return .None }
+                let found_idx: Option<u64> = .None
+                for i in 0..s.bot_sessions.len() {
+                    if s.bot_sessions[i].id == b.home_session_id || s.bot_sessions[i].name == b.name {
+                        found_idx = .Some(i)
+                        break
+                    }
+                }
+                if found_idx is .Some(idx) {
+                    s.bot_sessions[idx].messages = msgs
+                    if !home_model.is_empty() { s.bot_sessions[idx].model = home_model.clone() }
+                } else {
+                    let ws = if !b.workspace_path.is_empty() { b.workspace_path.clone() } else { s.eng.workspace_root.clone() }
+                    s.bot_sessions.push(forge_ade_blood.rakit.agent.Session {
+                        id: b.home_session_id.clone(),
+                        name: b.name.clone(),
+                        role: .Orchestrator,
+                        folder: ws,
+                        model: home_model,
+                        system_prompt: b.system_prompt.clone(),
+                        messages: msgs,
+                        todos: [],
+                    })
+                }
+            }
+        }
+        .LoadBotTaskModal { session_id } => {
+            s.bot_task_modal_messages = []
+            s.bot_task_modal_title = ""
+            s.bot_task_modal_status = ""
+            if forge_ade_blood.core.session_loader.load_session_summary(s.eng.data_dir, s.eng.workspace_root, session_id) is .Some(ds) {
+                s.bot_task_modal_title = ds.title.clone()
+                s.bot_task_modal_status = if ds.status.is_empty() { "complete" } else { ds.status.clone() }
+                let wp = if ds.workspace_path.is_empty() { s.eng.workspace_root.clone() } else { ds.workspace_path.clone() }
+                s.bot_task_modal_messages = forge_ade_blood.core.session_loader.load_session_messages(s.eng.data_dir, wp, session_id, 40)
+            }
+        }
+        .LoadBotInspectorTasks { bot_id } => {
+            s.bot_inspector_tasks = forge_ade_blood.core.session_loader.list_bot_tasks_from_index(s.eng.all_sessions, bot_id, 16)
+        }
+        .StartBotChat { bot_id } => {
+            if s.eng.bots.find_bot(bot_id) is .Some(b) {
+                s.active_bot_id = b.id.clone()
+                s.mode = .Bots
+                s.pending = .LoadBotHistory { bot_id: b.id.clone() }
+            }
+        }
+        .StartBoardTask { task_id } => {
+            let found_key = ""
+            let found_title = ""
+            for t in s.eng.board.tasks {
+                if t.id == task_id {
+                    found_key = t.key.clone()
+                    found_title = t.title.clone()
+                    break
+                }
+            }
+            if !found_title.is_empty() {
+                let ns = s.eng.rakit.agents.create_session("coding", s.eng.workspace_root, "${found_key} ${found_title}")
+                let _ = s.eng.board.move_task(task_id, "in_progress")
+                let _ = s.eng.board.link_session(task_id, ns.id.clone())
+                s.eng.board.save() catch { _ => {} }
+                s.eng.remember_open_tab(ns.id.clone())
+                s.active_session_id = ns.id.clone()
+                s.prompt_draft = "Work on task ${found_key}: ${found_title}"
+                s.mode = .Agent
+                s.agent_pane = .Chat
+            }
+        }
+        .SaveBoard => {
+            s.eng.board.save() catch { _ => {} }
+        }
+        .SaveBots => {
+            s.eng.bots.save() catch { _ => {} }
+        }
+        .ApproveGroupAction { group_id, msg_id, approve } => {
+            for gi in 0..s.eng.bots.groups.len() {
+                if s.eng.bots.groups[gi].id == group_id {
+                    for mi in 0..s.eng.bots.groups[gi].messages.len() {
+                        if s.eng.bots.groups[gi].messages[mi].id == msg_id {
+                            let cur_apr = s.eng.bots.groups[gi].messages[mi].approval.clone()
+                            if cur_apr is .Some(apr) {
+                                let updated = forge_ade_blood.core.bots.BotGroupApproval {
+                                    id: apr.id.clone(),
+                                    title: apr.title.clone(),
+                                    summary: apr.summary.clone(),
+                                    task_prompt: apr.task_prompt.clone(),
+                                    bot_id: apr.bot_id.clone(),
+                                    resolved: true,
+                                    decision: if approve { "approved" } else { "skipped" },
+                                }
+                                s.eng.bots.groups[gi].messages[mi].approval = .Some(updated)
+                                if approve && !apr.bot_id.is_empty() {
+                                    s.eng.bots.groups[gi].messages[mi].tasks.push(forge_ade_blood.core.bots.BotGroupTaskRef {
+                                        session_id: "bot-${apr.bot_id}",
+                                        bot_id: apr.bot_id.clone(),
+                                        title: "Group task · ${forge_ade_blood.core.fsutil.clip_ellipsis(apr.task_prompt, 48)}",
+                                        status: "running",
+                                    })
+                                    s.bot_async_queue = [apr.bot_id.clone()]
+                                    s.bot_async_group_prompt = apr.task_prompt.clone()
+                                    start_next_group_bot_stream(mut s, gi)
+                                }
+                                let _ = try s.eng.bots.save()
+                            }
+                            break
+                        }
+                    }
+                    break
+                }
+            }
+        }
+        .AutoLoadSecrets => {
+            s.auto_secret_keys = forge_ade_blood.core.integrations.list_automation_secret_keys(s.eng.data_dir)
+        }
+        .AutoSaveSecret { key, value } => {
+            match forge_ade_blood.core.integrations.set_automation_secret(s.eng.data_dir, key.clone(), value) {
+                .Ok(_) => {
+                    s.auto_secret_keys = forge_ade_blood.core.integrations.list_automation_secret_keys(s.eng.data_dir)
+                    s.toast_message = "Stored secret ${key} (0600)"
+                    s.toast_tone = .Success
+                }
+                .Err(e) => {
+                    s.toast_message = "Secret save failed: $e"
+                    s.toast_tone = .Danger
+                }
+            }
+        }
+        .AutoDeleteSecret { key } => {
+            if forge_ade_blood.core.integrations.delete_automation_secret(s.eng.data_dir, key.clone()) {
+                s.auto_secret_keys = forge_ade_blood.core.integrations.list_automation_secret_keys(s.eng.data_dir)
+                s.toast_message = "Deleted secret ${key}"
+                s.toast_tone = .Info
+            }
+        }
+        .RunScheduleNow { id } => {
+            for sc in s.eng.integrations.schedules {
+                if sc.id == id {
+                    let prompt = if sc.prompt.trim().is_empty() { "Run scheduled task: ${sc.id}" } else { sc.prompt.clone() }
+                    let ns = s.eng.rakit.agents.create_session("orchestrator", s.eng.workspace_root, sc.id.clone())
+                    s.active_session_id = ns.id.clone()
+                    s.eng.remember_open_tab(ns.id)
+                    s.pending_prompt_text = prompt
+                    s.mode = .Agent
+                    s.agent_pane = .Chat
+                    s.pending = .SendPrompt
+                    break
+                }
+            }
+        }
+        other => return .Some(move other),
+    }
+    .None
+}

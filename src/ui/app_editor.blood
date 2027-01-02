@@ -1,0 +1,865 @@
+namespace forge_ade_blood.ui
+
+// Domain reducer & host pending executor: Mode Editor, Explorer CRUD, Find/Replace, Inline AI, Code Folding & LSP.
+
+pub fn reduce_editor_msg(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Msg> {
+    let _ = cmds
+    match move msg {
+        .SetEditorTab { tab } => s.editor_tab = tab,
+        .ToggleEditorDir { rel_path } => toggle_string_in_vec(mut s.editor_expanded_dirs, rel_path),
+        .SetEditorSearchQuery { value } => s.editor_search_query = value,
+        .RunEditorSearch => s.pending = .RunEditorSearch,
+        .OpenToolFile { path } => {
+            let rel = if !s.eng.workspace_root.is_empty() && path.starts_with(s.eng.workspace_root) {
+                let rest = path[s.eng.workspace_root.len()..path.len()].clone()
+                if rest.starts_with("/") { rest[1..rest.len()].clone() } else { rest }
+            } else {
+                path.clone()
+            }
+            s.show_right_drawer = true
+            s.right_drawer_tab = .Files
+            s.drawer_preview_path = rel.clone()
+            add_open_editor_tab(mut s.drawer_open_files, rel.clone())
+            for di in 0..s.drawer_open_files.len() {
+                if s.drawer_open_files[di] == rel {
+                    if di < s.hs_drawer_files.first_idx || di >= s.hs_drawer_files.first_idx + 3 {
+                        s.hs_drawer_files.first_idx = if di >= 2 { di - 2 } else { 0 }
+                        s.hs_drawer_files.offset_px = s.hs_drawer_files.first_idx.to_f32() * 42.0
+                    }
+                    break
+                }
+            }
+            s.pending = .PreviewDrawerFile { rel_path: rel }
+        }
+        .CloseDrawerFile { rel_path } => {
+            let next: Vec<str> = []
+            for df in s.drawer_open_files {
+                if df != rel_path { next.push(df.clone()) }
+            }
+            s.drawer_open_files = next
+            if s.drawer_preview_path == rel_path {
+                s.drawer_preview_path = if s.drawer_open_files.is_empty() { "" } else { s.drawer_open_files[s.drawer_open_files.len() - 1].clone() }
+                if !s.drawer_preview_path.is_empty() {
+                    s.pending = .PreviewDrawerFile { rel_path: s.drawer_preview_path.clone() }
+                } else {
+                    s.drawer_preview_text = ""
+                }
+            }
+        }
+        .OpenDrawerFileInEditor { rel_path } => {
+            s.show_right_drawer = false
+            s.mode = .Editor
+            s.eng.workspace.selected_path = rel_path.clone()
+            s.editor_path = rel_path.clone()
+            add_open_editor_tab(mut s.editor_open_tabs, rel_path.clone())
+            s.pending = .OpenFile { rel_path }
+        }
+        .EditorHScroll { dx } => {
+            if dx.abs() < 2.0 { return .None }
+            let next = s.editor_hscroll_px + dx * 0.30
+            let clamped = if next < 0.0 { 0.0 } else if next > 2400.0 { 2400.0 } else { next }
+            s.editor_hscroll_px = clamped
+            s.editor_hscroll_cols = (clamped / 8.0).to_u64()
+        }
+        .ResetEditorHScroll => {
+            s.editor_hscroll_px = 0.0
+            s.editor_hscroll_cols = 0
+        }
+        .EditorToggleRegex => {
+            s.editor_search_regex = !s.editor_search_regex
+        }
+        .PinEditorTab { rel_path } => {
+            s.context_menu_kind = ""
+            toggle_string_in_vec(mut s.editor_pinned_tabs, rel_path)
+        }
+        .CloseOtherEditorTabs { keep_path } => {
+            s.context_menu_kind = ""
+            let next: Vec<str> = []
+            for tp in s.editor_open_tabs {
+                let pinned = false
+                for p in s.editor_pinned_tabs { if p == tp { pinned = true } }
+                if tp == keep_path || pinned { next.push(tp.clone()) }
+            }
+            s.editor_open_tabs = next
+            s.hs_editor_tabs.clamp(s.editor_open_tabs.len(), 120.0)
+        }
+        .CloseAllEditorTabs => {
+            s.context_menu_kind = ""
+            s.editor_open_tabs = []
+            s.editor_path = ""
+            s.editor_draft = ""
+            s.editor_hl_lines.clear()
+        }
+        .OpenInEditorSplit { rel_path } => {
+            s.context_menu_kind = ""
+            s.editor_split_open = true
+            s.editor_secondary_path = rel_path.clone()
+            s.editor_secondary_draft = ""
+            s.pending = .OpenSplitFile { rel_path }
+        }
+        .ShowFileHistory { rel_path } => {
+            s.context_menu_kind = ""
+            s.pending = .ShowFileHistory { rel_path }
+        }
+        .EditorRunDiagnostics => {
+            s.editor_show_diagnostics = true
+            s.pending = .EditorRunDiagnostics
+        }
+        .EditorToggleDiagnosticsPanel => s.editor_show_diagnostics = !s.editor_show_diagnostics,
+        .EditorGotoDefinition => {
+            s.context_menu_kind = ""
+            let sym = forge_ade_blood.core.lsp.identifier_at_cursor(s.editor_draft, s.editor_cursor_line, s.editor_cursor_col)
+            if sym.is_empty() {
+                s.toast_message = "Place cursor on a symbol first"
+                s.toast_tone = .Info
+            } else {
+                s.pending = .EditorGotoDefinition { symbol: sym }
+            }
+        }
+        .OpenRenameSymbol => {
+            s.context_menu_kind = ""
+            let sym = forge_ade_blood.core.lsp.identifier_at_cursor(s.editor_draft, s.editor_cursor_line, s.editor_cursor_col)
+            if sym.is_empty() {
+                s.toast_message = "Place cursor on a symbol first"
+                s.toast_tone = .Info
+            } else {
+                s.rename_symbol_old = sym.clone()
+                s.rename_symbol_new = sym
+                s.active_modal = .RenameSymbol
+                cmds.focus(ui.key("rs-in"))
+            }
+        }
+        .SetRenameSymbolDraft { value } => s.rename_symbol_new = value,
+        .ConfirmRenameSymbol => {
+            let old_s = s.rename_symbol_old.trim()
+            let new_s = s.rename_symbol_new.trim()
+            if !old_s.is_empty() && !new_s.is_empty() && old_s != new_s {
+                let (next_txt, cnt) = forge_ade_blood.core.editor_scope.replace_all_in_file_opts(
+                    s.editor_draft,
+                    old_s,
+                    new_s,
+                    true,
+                    true,
+                    false,
+                )
+                s.editor_draft = next_txt
+                s.editor_dirty = s.editor_draft != s.editor_disk_baseline
+                s.native_editor_loaded_path = ""
+                s.native_editor_spans_sig = ""
+                recompute_editor_hl(mut s)
+                s.toast_message = "Renamed `${old_s}` → `${new_s}` (${cnt} occurrence(s))"
+                s.toast_tone = .Success
+                s.active_modal = .None
+            }
+        }
+        .EditorToggleFold { line } => {
+            let found = false
+            let next_f: Vec<u64> = []
+            for fl in s.editor_folded_lines {
+                if fl == line { found = true } else { next_f.push(fl) }
+            }
+            if !found { next_f.push(line) }
+            s.editor_folded_lines = next_f
+        }
+        .OpenChangesDrawerFile { path } => {
+            s.git_selected_path = path
+            s.git_selected_staged = false
+            s.git_selected_hunk = 0
+            s.show_right_drawer = true
+            s.right_drawer_tab = .Changes
+            let has_chg = false
+            for t in s.drawer_open_tabs { if t == .Changes { has_chg = true } }
+            if !has_chg { s.drawer_open_tabs.push(.Changes) }
+            s.pending = .RefreshGit
+        }
+        .SaveRulesFile => s.pending = .SaveRulesFile,
+        .ToggleEditorRaw => {
+            // Post-frame `WkWebViewSys` handler pulls any dirty buffer before hiding the native editor.
+            s.editor_raw_mode = !s.editor_raw_mode
+            if !s.editor_raw_mode {
+                recompute_editor_hl(mut s)
+            }
+        }
+        .SetFileFilter { value } => s.eng.workspace.filter_query = value,
+        .SelectFile { rel_path } => {
+            s.eng.workspace.selected_path = rel_path.clone()
+            s.editor_path = rel_path.clone()
+            add_open_editor_tab(mut s.editor_open_tabs, rel_path.clone())
+            for ei in 0..s.editor_open_tabs.len() {
+                if s.editor_open_tabs[ei] == rel_path {
+                    if ei < s.hs_editor_tabs.first_idx || ei >= s.hs_editor_tabs.first_idx + 6 {
+                        s.hs_editor_tabs.first_idx = if ei >= 5 { ei - 5 } else { 0 }
+                        s.hs_editor_tabs.offset_px = s.hs_editor_tabs.first_idx.to_f32() * 42.0
+                    }
+                    break
+                }
+            }
+            s.mode = .Editor
+            s.pending = .OpenFile { rel_path }
+        }
+        .CloseEditorTab { rel_path } => {
+            if s.editor_path == rel_path && s.editor_dirty {
+                s.status_banner = "Unsaved changes in ${workspace_leaf(rel_path)} — save (⌘S) first or discard"
+                s.toast_message = "Unsaved changes in ${workspace_leaf(rel_path)} — press ⌘S to save"
+                s.toast_tone = .Warning
+                return .None
+            }
+            let next: Vec<str> = []
+            for t in s.editor_open_tabs {
+                if t != rel_path { next.push(t.clone()) }
+            }
+            s.editor_open_tabs = next
+            s.hs_editor_tabs.clamp(s.editor_open_tabs.len(), 130.0)
+            if s.editor_path == rel_path {
+                if !s.editor_open_tabs.is_empty() {
+                    let next_path = s.editor_open_tabs[0].clone()
+                    s.editor_path = next_path.clone()
+                    s.pending = .OpenFile { rel_path: next_path }
+                } else {
+                    s.editor_path = ""
+                    s.editor_draft = ""
+                    s.editor_hl_lines = []
+                }
+            }
+        }
+        .SetEditorDraft { value } => {
+            s.editor_draft = value
+            s.editor_dirty = s.editor_draft != s.editor_disk_baseline
+        }
+        .SaveFile => s.pending = .SaveFile,
+        .SetNewFileDraft { value } => s.new_file_draft = value,
+        .CreateNewFile => {
+            let rel = s.new_file_draft.trim()
+            if !rel.is_empty() {
+                s.new_file_draft = ""
+                s.active_modal = .None
+                s.pending = .CreateNewFile { rel_path: rel }
+            }
+        }
+        .SelectProfile { provider_id } => {
+            s.eng.rakit.llm.config.active_provider_id = provider_id.clone()
+            s.eng.settings.draft_provider_id = provider_id.clone()
+            for p in s.eng.rakit.llm.config.profiles {
+                if p.id == provider_id {
+                    s.eng.settings.draft_base_url = p.base_url.clone()
+                    s.eng.settings.draft_api_key = p.api_key.clone()
+                    if !p.selected_models.is_empty() {
+                        s.eng.settings.draft_model = p.selected_models[0].clone()
+                        s.eng.rakit.llm.config.active_model = p.selected_models[0].clone()
+                    } else if !p.available_models.is_empty() {
+                        s.eng.settings.draft_model = p.available_models[0].clone()
+                        s.eng.rakit.llm.config.active_model = p.available_models[0].clone()
+                    }
+                    break
+                }
+            }
+        }
+        .SetDrawerFileFilter { value } => s.drawer_file_filter = value,
+        .PreviewDrawerFile { rel_path } => {
+            s.drawer_preview_path = rel_path.clone()
+            add_open_editor_tab(mut s.drawer_open_files, rel_path.clone())
+            s.pending = .PreviewDrawerFile { rel_path }
+        }
+        .ToggleInlineAi => {
+            s.show_inline_ai = !s.show_inline_ai
+            if !s.show_inline_ai {
+                s.inline_ai_draft = ""
+            }
+        }
+        .SetInlineAiDraft { value } => s.inline_ai_draft = value,
+        .SubmitInlineAi => {
+            let q = s.inline_ai_draft.trim()
+            if !q.is_empty() {
+                s.inline_ai_loading = true
+                s.pending = .RunInlineAiEdit { instruction: q }
+            }
+        }
+        .SetEditorLineOffset { first_line } => {
+            s.editor_cursor_line = first_line
+        }
+        .EditorJumpToLine { line } => {
+            let max_ln = s.editor_hl_lines.len()
+            let zero_based = if line > 0 { line - 1 } else { 0 }
+            let clamped = if max_ln > 0 && zero_based >= max_ln { max_ln - 1 } else { zero_based }
+            s.editor_cursor_line = clamped
+            s.editor_find_select_pending = false
+        }
+        .EditorJumpLine { line } => s.editor_cursor_line = line,
+        .EditorCollapseAllDirs => s.editor_expanded_dirs = [],
+        .EditorTogglePinTab { rel_path } => {
+            let next: Vec<str> = []
+            let found = false
+            for p in s.editor_pinned_tabs {
+                if p == rel_path { found = true } else { next.push(p.clone()) }
+            }
+            if !found { next.push(rel_path) }
+            s.editor_pinned_tabs = next
+        }
+        .EditorToggleSplit => {
+            s.editor_split_open = !s.editor_split_open
+            if s.editor_split_open && s.editor_split_path.is_empty() {
+                s.editor_split_path = s.editor_path.clone()
+                s.editor_split_text = s.editor_draft.clone()
+            }
+        }
+        .EditorSelectSplitFile { rel_path } => {
+            s.editor_split_path = rel_path
+            s.editor_split_open = true
+        }
+        .EditorToggleFindBar => s.editor_show_find = !s.editor_show_find,
+        .EditorSetFindQuery { value } => {
+            s.editor_find_query = value
+            s.editor_find_match_idx = 0
+        }
+        .EditorSetReplaceDraft { value } => s.editor_replace_draft = value,
+        .EditorFindNext { delta } => {
+            let hits = forge_ade_blood.core.editor_scope.find_in_file_opts(
+                s.editor_draft,
+                s.editor_find_query,
+                s.editor_search_case,
+                s.editor_find_whole_word,
+                s.editor_search_regex,
+            )
+            if !hits.is_empty() {
+                if delta > 0 {
+                    s.editor_find_match_idx = (s.editor_find_match_idx + 1) % hits.len()
+                } else if s.editor_find_match_idx == 0 {
+                    s.editor_find_match_idx = hits.len() - 1
+                } else {
+                    s.editor_find_match_idx -= 1
+                }
+                let ln = hits[s.editor_find_match_idx]
+                s.editor_cursor_line = if ln > 0 { ln - 1 } else { 0 }
+                s.editor_find_select_pending = true
+            }
+        }
+        .EditorReplaceOne => {
+            if !s.editor_find_query.is_empty() {
+                let hits = forge_ade_blood.core.editor_scope.find_in_file_opts(
+                    s.editor_draft,
+                    s.editor_find_query,
+                    s.editor_search_case,
+                    s.editor_find_whole_word,
+                    s.editor_search_regex,
+                )
+                let target_ln: u64 = if !hits.is_empty() && s.editor_find_match_idx < hits.len() { hits[s.editor_find_match_idx] } else { 0 }
+                let (next_txt, did) = forge_ade_blood.core.editor_scope.replace_one_in_file(
+                    s.editor_draft,
+                    s.editor_find_query,
+                    s.editor_replace_draft,
+                    target_ln,
+                    s.editor_search_case,
+                    s.editor_find_whole_word,
+                    s.editor_search_regex,
+                )
+                if did {
+                    s.editor_draft = next_txt
+                    s.editor_dirty = s.editor_draft != s.editor_disk_baseline
+                    s.native_editor_loaded_path = ""
+                    s.native_editor_spans_sig = ""
+                    recompute_editor_hl(mut s)
+                    s.editor_status = "Replaced 1 occurrence"
+                } else {
+                    s.editor_status = "No matching occurrence"
+                }
+            }
+        }
+        .EditorReplaceAll => {
+            if !s.editor_find_query.is_empty() {
+                let use_opts = s.editor_search_case || s.editor_find_whole_word || s.editor_search_regex
+                if !use_opts && s.native_editor_was_open && s.native_editor_loaded_path == s.editor_path {
+                    s.editor_replace_pending = true
+                    s.editor_status = "Replacing in native editor..."
+                } else {
+                    let (next_txt, cnt) = forge_ade_blood.core.editor_scope.replace_all_in_file_opts(
+                        s.editor_draft,
+                        s.editor_find_query,
+                        s.editor_replace_draft,
+                        s.editor_search_case,
+                        s.editor_find_whole_word,
+                        s.editor_search_regex,
+                    )
+                    s.editor_draft = next_txt
+                    s.editor_dirty = s.editor_draft != s.editor_disk_baseline
+                    s.native_editor_loaded_path = ""
+                    s.native_editor_spans_sig = ""
+                    recompute_editor_hl(mut s)
+                    s.editor_status = "Replaced ${cnt} occurrence(s)"
+                }
+            }
+        }
+        .EditorToggleMdPreview => s.editor_md_preview = !s.editor_md_preview,
+        .EditorToggleFindWholeWord => { s.editor_find_whole_word = !s.editor_find_whole_word; s.editor_find_match_idx = 0 }
+        .EditorToggleCaseSensitive => { s.editor_search_case = !s.editor_search_case; s.editor_find_match_idx = 0 }
+        .EditorFormatDocument => s.pending = .EditorFormatDocument,
+        .EditorImgZoom { delta } => {
+            let next_i = s.editor_img_zoom_pct.to_i64() + delta.to_i64()
+            let clamped = if next_i < 50 { 50 } else if next_i > 400 { 400 } else { next_i }
+            s.editor_img_zoom_pct = clamped.to_u64()
+        }
+        .EditorImgResetZoom => s.editor_img_zoom_pct = 100,
+        .EditorImgToggleChecker => s.editor_img_checker = !s.editor_img_checker,
+        .EditorImgStep { delta } => {
+            let imgs: Vec<str> = []
+            for wf in s.eng.workspace.files {
+                if wf.is_dir { continue }
+                let low = forge_ade_blood.rakit.permission.to_lower_ascii(wf.relative_path)
+                if low.ends_with(".png") || low.ends_with(".jpg") || low.ends_with(".jpeg") || low.ends_with(".webp") || low.ends_with(".gif") || low.ends_with(".svg") {
+                    imgs.push(wf.relative_path.clone())
+                }
+            }
+            if !imgs.is_empty() {
+                let cur_i: u64 = 0
+                for ii in 0..imgs.len() {
+                    if imgs[ii] == s.editor_path { cur_i = ii; break }
+                }
+                let next_i = if delta > 0 {
+                    (cur_i + 1) % imgs.len()
+                } else if cur_i == 0 {
+                    imgs.len() - 1
+                } else {
+                    cur_i - 1
+                }
+                let pick = imgs[next_i].clone()
+                s.editor_path = pick.clone()
+                add_open_editor_tab(mut s.editor_open_tabs, pick.clone())
+                s.pending = .OpenFile { rel_path: pick }
+            }
+        }
+        .InlineAiAccept => {
+            if !s.inline_ai_proposed.is_empty() {
+                s.editor_draft = std.mem.take(mut s.inline_ai_proposed)
+                s.editor_dirty = s.editor_draft != s.editor_disk_baseline
+                s.native_editor_loaded_path = ""
+                s.native_editor_spans_sig = ""
+                recompute_editor_hl(mut s)
+                s.show_inline_ai = false
+                s.inline_ai_draft = ""
+                s.editor_status = "Inline AI edit applied"
+            }
+        }
+        .MusicImportFolder => s.pending = .MusicImportFolder,
+        .SetNewFolderDraft { value } => s.new_folder_draft = value,
+        .CreateNewFolder => {
+            let rel = s.new_folder_draft.trim()
+            if !rel.is_empty() {
+                s.new_folder_draft = ""
+                s.active_modal = .None
+                s.pending = .CreateNewFolder { rel_path: rel }
+            }
+        }
+        .SetRenameFileDraft { value } => s.rename_file_draft = value,
+        .OpenRenameFileFor { rel_path } => {
+            s.context_menu_kind = ""
+            s.rename_file_target = rel_path.clone()
+            s.rename_file_draft = rel_path
+            s.active_modal = .RenameFile
+            cmds.focus(ui.key("mrn-in"))
+        }
+        .DuplicateWorkspaceFile { rel_path } => {
+            s.context_menu_kind = ""
+            s.pending = .DuplicateWorkspaceFile { rel_path }
+        }
+        .RequestDeleteWorkspaceFile { rel_path } => {
+            s.context_menu_kind = ""
+            s.confirm_delete_file_path = rel_path
+        }
+        .CancelDeleteWorkspaceFile => s.confirm_delete_file_path = "",
+        .ConfirmDeleteWorkspaceFile { rel_path } => {
+            s.confirm_delete_file_path = ""
+            s.pending = .DeleteWorkspaceFile { rel_path }
+        }
+        .RenameWorkspaceFile => {
+            let from = if s.rename_file_target.trim().is_empty() { s.editor_path.clone() } else { s.rename_file_target.clone() }
+            let to = s.rename_file_draft.trim()
+            if !from.is_empty() && !to.is_empty() && from != to {
+                s.active_modal = .None
+                s.pending = .RenameWorkspaceFile { from, to }
+            }
+        }
+        other => return .Some(move other),
+    }
+    .None
+}
+
+pub fn exec_editor_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal.LivePtyPool, move action: PendingAction) -> Option<PendingAction> needs { std.sys.Env, std.sys.Fs, std.sys.Process, pty.PtySys, std.os.Libc, forge_ade_blood.core.wkwebview.WkWebViewSys } {
+    let _ = ptys
+    match move action {
+        .OpenFile { rel_path } => {
+            s.editor_hscroll_px = 0.0
+            s.editor_hscroll_cols = 0
+            if s.eng.workspace_root.starts_with("ssh://") {
+                let home = std.sys.Env.var("HOME") ?? ""
+                for sp in s.ssh_profiles {
+                    let prefix = "ssh://${sp.id}"
+                    if s.eng.workspace_root.starts_with(prefix) {
+                        let base = s.eng.workspace_root[prefix.len()..s.eng.workspace_root.len()].clone()
+                        let rpath = if rel_path.starts_with("/") { rel_path.clone() } else { "${base}/${rel_path}" }
+                        if forge_ade_blood.core.ssh.read_remote_file(s.eng.data_dir, home, sp, rpath) is .Some(rc) {
+                            s.editor_draft = forge_ade_blood.core.fsutil.clip_utf8(rc, 2097152)
+                            s.editor_disk_baseline = s.editor_draft.clone()
+                            s.editor_dirty = false
+                            recompute_editor_hl(mut s)
+                            s.editor_status = "SSH Opened"
+                        } else {
+                            s.editor_status = "SSH read failed: $rel_path"
+                        }
+                        return .None
+                    }
+                }
+            }
+            let full = if rel_path.starts_with("/") || s.eng.workspace_root.is_empty() {
+                rel_path.clone()
+            } else {
+                std.path.join(s.eng.workspace_root, rel_path)
+            }
+            let pl = forge_ade_blood.rakit.permission.to_lower_ascii(full)
+            if pl.ends_with(".png") || pl.ends_with(".jpg") || pl.ends_with(".jpeg") || pl.ends_with(".webp") || pl.ends_with(".gif") || pl.ends_with(".svg") {
+                s.editor_draft = ""
+                s.editor_hl_lines.clear()
+                s.pending_image_decode_key = "img-${rel_path}"
+                s.pending_image_decode_path = full
+                s.editor_status = "Image"
+                return .None
+            }
+            if pl.ends_with(".pdf") {
+                s.editor_draft = ""
+                s.editor_hl_lines.clear()
+                s.editor_status = "PDF"
+                return .None
+            }
+            let content = if rel_path.starts_with("/") {
+                std.sys.Fs.read_text(rel_path) catch { _ => "" }
+            } else {
+                s.eng.workspace.read_file(rel_path) catch {
+                    std.sys.IoError { path, .. } => {
+                        s.editor_status = "Failed to open $path"
+                        return .None
+                    }
+                    std.Malformed { .. } => {
+                        s.editor_draft = ""
+                        s.editor_hl_lines.clear()
+                        s.editor_status = "Binary / Non-UTF-8: $rel_path"
+                        return .None
+                    }
+                }
+            }
+            s.editor_draft = forge_ade_blood.core.fsutil.clip_utf8(content, 2097152)
+            s.editor_disk_baseline = s.editor_draft.clone()
+            s.editor_dirty = false
+            recompute_editor_hl(mut s)
+            s.editor_status = "Opened"
+        }
+        .OpenSplitFile { rel_path } => {
+            s.editor_secondary_path = rel_path.clone()
+            let content = if rel_path.starts_with("/") {
+                std.sys.Fs.read_text(rel_path) catch { _ => "" }
+            } else {
+                s.eng.workspace.read_file(rel_path) catch { _ => "" }
+            }
+            s.editor_secondary_draft = forge_ade_blood.core.fsutil.clip_utf8(content, 2097152)
+        }
+        .SaveFile => {
+            if s.editor_path.is_empty() { return .None }
+            // Always pull latest edits from the native macOS NSTextView before persisting!
+            if s.native_editor_was_open && s.native_editor_loaded_path == s.editor_path {
+                let live_buf = forge_ade_blood.core.wkwebview.editor_get_text()
+                if !live_buf.is_empty() || forge_ade_blood.core.wkwebview.editor_is_dirty() {
+                    s.editor_draft = live_buf
+                }
+            }
+            if s.eng.workspace_root.starts_with("ssh://") {
+                let home = std.sys.Env.var("HOME") ?? ""
+                for sp in s.ssh_profiles {
+                    let prefix = "ssh://${sp.id}"
+                    if s.eng.workspace_root.starts_with(prefix) {
+                        let base = s.eng.workspace_root[prefix.len()..s.eng.workspace_root.len()].clone()
+                        let rpath = if s.editor_path.starts_with("/") { s.editor_path.clone() } else { "${base}/${s.editor_path}" }
+                        if forge_ade_blood.core.ssh.write_remote_file(s.eng.data_dir, home, sp, rpath, s.editor_draft) {
+                            s.editor_disk_baseline = s.editor_draft.clone()
+                            s.editor_dirty = false
+                            forge_ade_blood.core.wkwebview.editor_mark_clean()
+                            recompute_editor_hl(mut s)
+                            s.editor_status = "SSH Saved"
+                        } else {
+                            s.editor_status = "SSH save failed: ${s.editor_path}"
+                        }
+                        return .None
+                    }
+                }
+            }
+            s.eng.workspace.write_file(s.editor_path, s.editor_draft) catch {
+                std.sys.IoError { path, .. } => {
+                    s.editor_status = "Save failed: $path"
+                    return .None
+                }
+            }
+            s.editor_disk_baseline = s.editor_draft.clone()
+            s.editor_dirty = false
+            forge_ade_blood.core.wkwebview.editor_mark_clean()
+            recompute_editor_hl(mut s)
+            s.editor_status = "Saved"
+        }
+        .RunEditorSearch => {
+            s.editor_search_hits = s.eng.workspace.search_files(forge_ade_blood.core.workspace.FileSearchOptions {
+                query: s.editor_search_query.clone(),
+                match_case: s.editor_search_case,
+                is_regex: s.editor_search_regex,
+                max_hits: 80,
+            })
+        }
+        .RunInlineAiEdit { instruction } => {
+            s.inline_ai_loading = true
+            s.inline_ai_proposed = ""
+            if s.eng.rakit.llm.active_profile() is .Some(prof) {
+                let sys = "You are an expert inline code editor. Return ONLY the complete updated file contents with no markdown fences or explanation."
+                let user_msg = "File: ${s.editor_path}\nInstruction: ${instruction}\n\nCurrent contents:\n${s.editor_draft}"
+                let msgs: Vec<forge_ade_blood.rakit.llm.LLMMessage> = [
+                    forge_ade_blood.rakit.llm.LLMMessage { role: "system", content: sys },
+                    forge_ade_blood.rakit.llm.LLMMessage { role: "user", content: user_msg },
+                ]
+                s.eng.rakit.llm.start_stream_keyed("inline_ai", prof, s.eng.rakit.llm.active_model(), msgs, 4096) catch {
+                    e => {
+                        s.inline_ai_loading = false
+                        s.toast_message = "Inline AI failed: ${forge_ade_blood.rakit.llm.format_llm_error(e)}"
+                        s.toast_tone = .Danger
+                        return .None
+                    }
+                }
+                s.inline_ai_stream_active = true
+            } else {
+                s.inline_ai_loading = false
+                s.toast_message = "Configure an active LLM provider in Settings first"
+                s.toast_tone = .Warning
+            }
+        }
+        .LoadRulesFile => {
+            let rp = std.path.join(s.eng.workspace_root, "AGENTS.md")
+            s.rules_draft = std.sys.Fs.read_text(rp) catch { _ => "" }
+            s.rules_status = if s.rules_draft.is_empty() { "New AGENTS.md" } else { "Loaded AGENTS.md" }
+        }
+        .SaveRulesFile => {
+            let rp = std.path.join(s.eng.workspace_root, "AGENTS.md")
+            std.sys.write_text(rp, s.rules_draft) catch {
+                _ => {
+                    s.rules_status = "Failed to save AGENTS.md"
+                    return .None
+                }
+            }
+            s.rules_status = "Saved AGENTS.md"
+        }
+        .LoadToolFilePreview { key, path } => {
+            let full = if path.starts_with("/") || s.eng.workspace_root.is_empty() {
+                path.clone()
+            } else {
+                std.path.join(s.eng.workspace_root, path)
+            }
+            // Only cache the actual file contents for Read/Write cards; never substitute
+            // unrelated live git working-tree diffs for historical edit tool blocks.
+            let content = std.sys.Fs.read_text(full) catch { _ => "" }
+            if !content.is_empty() {
+                let capped = forge_ade_blood.core.fsutil.clip_utf8(content, 65536)
+                s.tool_file_previews.insert(key, capped)
+            }
+        }
+        .EditorFormatDocument => {
+            if !s.editor_path.is_empty() {
+                match forge_ade_blood.core.editor_scope.format_document_cli(s.editor_path, s.editor_draft) {
+                    .Ok(formatted) => {
+                        s.editor_draft = formatted
+                        s.editor_dirty = s.editor_draft != s.editor_disk_baseline
+                        s.native_editor_loaded_path = ""
+                        s.native_editor_spans_sig = ""
+                        recompute_editor_hl(mut s)
+                        s.editor_status = "Formatted"
+                        s.toast_message = "Formatted ${workspace_leaf(s.editor_path)}"
+                        s.toast_tone = .Success
+                    }
+                    .Err(e) => {
+                        s.editor_status = e.clone()
+                        s.toast_message = e
+                        s.toast_tone = .Danger
+                    }
+                }
+            }
+        }
+        .CreateNewFile { rel_path } => {
+            s.eng.workspace.write_file(rel_path.clone(), "") catch {
+                _ => {
+                    s.editor_status = "Create failed: $rel_path"
+                    return .None
+                }
+            }
+            s.eng.workspace.refresh()
+            s.editor_path = rel_path.clone()
+            s.editor_draft = ""
+            add_open_editor_tab(mut s.editor_open_tabs, rel_path)
+            s.editor_raw_mode = true
+            s.editor_status = "Created"
+        }
+        .DuplicateWorkspaceFile { rel_path } => {
+            match s.eng.workspace.duplicate_file(rel_path) {
+                .Ok(new_rel) => {
+                    s.eng.workspace.refresh()
+                    s.toast_message = "Duplicated → ${new_rel}"
+                    s.toast_tone = .Success
+                }
+                .Err(e) => {
+                    s.toast_message = "Duplicate failed: $e"
+                    s.toast_tone = .Danger
+                }
+            }
+        }
+        .DeleteWorkspaceFile { rel_path } => {
+            match s.eng.workspace.delete_file(rel_path.clone()) {
+                .Ok(_) => {
+                    s.eng.workspace.refresh()
+                    s.eng.refresh_git()
+                    if s.editor_path == rel_path {
+                        s.editor_path = ""
+                        s.editor_draft = ""
+                        s.editor_dirty = false
+                    }
+                    let next_tabs: Vec<str> = []
+                    for t in s.editor_open_tabs {
+                        if t != rel_path { next_tabs.push(t.clone()) }
+                    }
+                    s.editor_open_tabs = next_tabs
+                    s.toast_message = "Deleted ${rel_path}"
+                    s.toast_tone = .Info
+                }
+                .Err(e) => {
+                    s.toast_message = "Delete failed: $e"
+                    s.toast_tone = .Danger
+                }
+            }
+        }
+        .PreviewDrawerFile { rel_path } => {
+            s.drawer_preview_path = rel_path.clone()
+            s.drawer_file_filter = ""
+            let full = if rel_path.starts_with("/") || s.eng.workspace_root.is_empty() {
+                rel_path.clone()
+            } else {
+                std.path.join(s.eng.workspace_root, rel_path)
+            }
+            let pl = forge_ade_blood.rakit.permission.to_lower_ascii(full)
+            if pl.ends_with(".png") || pl.ends_with(".jpg") || pl.ends_with(".jpeg") || pl.ends_with(".webp") || pl.ends_with(".gif") || pl.ends_with(".svg") {
+                s.drawer_preview_text = ""
+                s.drawer_img_error = ""
+                s.drawer_img_w = 0
+                s.drawer_img_h = 0
+                s.drawer_hl_lines.clear()
+                s.pending_image_decode_key = "img-${rel_path}"
+                s.pending_image_decode_path = full
+            } else {
+                s.drawer_img_error = ""
+                let direct = std.sys.Fs.read_text(full) catch { _ => "" }
+                let raw = if !direct.is_empty() {
+                    direct
+                } else {
+                    s.eng.workspace.read_file(rel_path) catch { _ => "(Unable to read file)" }
+                }
+                s.drawer_preview_text = forge_ade_blood.core.fsutil.clip_utf8(raw, 131072)
+                s.drawer_hl_lines.clear()
+            }
+        }
+        .CreateNewFolder { rel_path } => {
+            let full = s.eng.workspace.resolve_full_path(rel_path)
+            std.sys.Fs.make_dir_all(full) catch { _ => {
+                s.editor_status = "Create folder failed: $rel_path"
+                return .None
+            } }
+            s.eng.workspace.refresh()
+            s.editor_status = "Created folder $rel_path"
+        }
+        .RenameWorkspaceFile { from, to } => {
+            let src = s.eng.workspace.resolve_full_path(from)
+            let dst = s.eng.workspace.resolve_full_path(to)
+            if (try std.path.parent(dst)) is .Ok(parent) {
+                std.sys.Fs.make_dir_all(parent) catch { _ => {} }
+            }
+            std.sys.Fs.rename(src, dst) catch { _ => {
+                s.editor_status = "Rename failed"
+                return .None
+            } }
+            s.eng.workspace.refresh()
+            s.editor_path = to.clone()
+            s.editor_status = "Renamed to $to"
+        }
+        .MusicImportFolder => {
+            let dir = forge_ade_blood.core.wkwebview.pick_folder("Import Audio Folder (Recursive)")
+            if !dir.trim().is_empty() {
+                let paths = forge_ade_blood.core.music.scan_music_dir(dir.trim(), 500)
+                if !paths.is_empty() {
+                    let mst = forge_ade_blood.core.music.MusicState {
+                        playing: s.music_playing,
+                        title: s.music_title.clone(),
+                        artist: s.music_artist.clone(),
+                        current_idx: s.music_current_idx,
+                        volume: s.music_volume,
+                        tracks: s.music_tracks.clone(),
+                    }
+                    let before = mst.tracks.len()
+                    for p in paths {
+                        forge_ade_blood.core.music.add_track(mut mst, p)
+                    }
+                    let added = mst.tracks.len() - before
+                    let _ = forge_ade_blood.core.music.save_playlist(s.eng.data_dir, mst)
+                    s.music_tracks = mst.tracks
+                    if !s.music_tracks.is_empty() && s.music_current_idx < s.music_tracks.len() {
+                        s.music_title = s.music_tracks[s.music_current_idx].title.clone()
+                        s.music_artist = "${s.music_tracks.len()} tracks"
+                    }
+                    s.toast_message = "Imported ${added} track(s) from folder"
+                    s.toast_tone = .Success
+                } else {
+                    s.toast_message = "No supported audio files found in folder"
+                    s.toast_tone = .Info
+                }
+            }
+        }
+        .ShowFileHistory { rel_path } => {
+            s.commits = s.eng.git.file_history(s.eng.workspace_root, rel_path, 30)
+            s.git_tags = s.eng.git.tags(s.eng.workspace_root)
+            s.mode = .Git
+            s.git_tab = .History
+            s.toast_message = "History for ${rel_path} (${s.commits.len()} commits)"
+            s.toast_tone = .Info
+        }
+        .EditorRunDiagnostics => {
+            if !s.editor_path.is_empty() {
+                s.editor_lsp_diagnostics = forge_ade_blood.core.lsp.probe_file_diagnostics(s.eng.workspace_root, s.editor_path)
+                s.toast_message = "Diagnostics: ${s.editor_lsp_diagnostics.len()} item(s)"
+                s.toast_tone = if s.editor_lsp_diagnostics.is_empty() { .Success } else { .Warning }
+            }
+        }
+        .EditorGotoDefinition { symbol } => {
+            match forge_ade_blood.core.lsp.find_symbol_definition(s.eng.workspace.files, symbol.clone()) {
+                .Some((rel_p, ln1)) => {
+                    let target_l0 = if ln1 > 0 { ln1 - 1 } else { 0 }
+                    if rel_p != s.editor_path {
+                        let body = s.eng.workspace.read_file(rel_p.clone()) catch { _ => "" }
+                        if !body.is_empty() {
+                            s.editor_path = rel_p.clone()
+                            s.editor_draft = body.clone()
+                            s.editor_disk_baseline = body
+                            s.editor_dirty = false
+                            s.editor_folded_lines = []
+                            add_open_editor_tab(mut s.editor_open_tabs, rel_p.clone())
+                            recompute_editor_hl(mut s)
+                        }
+                    }
+                    s.editor_cursor_line = target_l0
+                    s.toast_message = "Definition `${symbol}` → ${rel_p}:${ln1}"
+                    s.toast_tone = .Info
+                }
+                .None => {
+                    s.toast_message = "No definition found for `${symbol}`"
+                    s.toast_tone = .Warning
+                }
+            }
+        }
+        other => return .Some(move other),
+    }
+    .None
+}

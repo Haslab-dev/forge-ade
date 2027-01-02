@@ -1,0 +1,804 @@
+namespace forge_ade_blood.ui
+
+// Shared UI helpers, asset/font loaders, paint raster builders, slash commands, and disk preferences.
+
+pub fn shell_decl(s: AppState, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
+    let theme_kind: ui.tokens.Theme = if s.eng.theme.dark { .Dark } else { .Light }
+    let spec = ui.app.WindowSpec {
+        kind: .Standard {
+            initial_size: ui.Size { w: 1360.0, h: 860.0 },
+            initial_origin: .None,
+            min: .Some(ui.Size { w: 860.0, h: 540.0 }),
+            toolbar: .Unified { sidebar_w: forge_ade_blood.core.theme.RAIL_WIDTH_V2 },
+            close: .Close,
+            visible: true,
+            tabbed: false,
+        },
+        theme: theme_kind,
+        motion: .Full,
+        screen_share_private: false,
+        capacity: 24576,
+    }
+    let title = match s.mode {
+        .Agent => "ForgeADE — Agent",
+        .Bots => "ForgeADE — Bots",
+        .Editor => "ForgeADE — Editor",
+        .Studio => "ForgeADE — Studio",
+        .Board => "ForgeADE — Board",
+        .Git => "ForgeADE — Git",
+        .Settings => "ForgeADE — Settings",
+    }
+    sh.window_with(ui.app.MAIN, title, spec)
+    sh.on_close(Msg.CloseRequested)
+    sh.on_quit(Msg.CloseRequested)
+}
+
+pub fn resolve_asset_path(workspace_root: str, resource_dir: str, rel: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var("FORGE_ASSET_DIR") is .Some(env_dir) {
+        let trimmed = env_dir.trim()
+        if !trimmed.is_empty() {
+            let cand = std.path.join(trimmed, rel)
+            if std.sys.Fs.exists(cand) ?? false {
+                return cand
+            }
+        }
+    }
+    if !resource_dir.is_empty() {
+        let bundled = std.path.join(resource_dir, rel)
+        if std.sys.Fs.exists(bundled) ?? false {
+            return bundled
+        }
+        let parent = std.path.parent(resource_dir) ?? ""
+        if !parent.is_empty() {
+            let beside = std.path.join(parent, rel)
+            if std.sys.Fs.exists(beside) ?? false {
+                return beside
+            }
+        }
+    }
+    let args = std.os.args()
+    if !args.is_empty() {
+        let cur = std.path.parent(args[0]) ?? ""
+        for _ in 0..6 {
+            if cur.is_empty() { break }
+            let cand = std.path.join(cur, rel)
+            if std.sys.Fs.exists(cand) ?? false {
+                return cand
+            }
+            let next = std.path.parent(cur) ?? ""
+            if next == cur { break }
+            cur = next
+        }
+    }
+    let local = rel.clone()
+    if std.sys.Fs.exists(local) ?? false {
+        return local
+    }
+    let beside_build = std.path.join("..", rel)
+    if std.sys.Fs.exists(beside_build) ?? false {
+        return beside_build
+    }
+    if !workspace_root.is_empty() {
+        let cand = std.path.join(workspace_root, rel)
+        if std.sys.Fs.exists(cand) ?? false {
+            return cand
+        }
+    }
+    let home = std.sys.Env.var("HOME") ?? ""
+    if !home.is_empty() {
+        let cached = std.path.join(std.path.join(home, ".forge-ade/blood-assets"), rel)
+        if std.sys.Fs.exists(cached) ?? false {
+            return cached
+        }
+    }
+    rel.clone()
+}
+
+pub fn bot_history_ready(s: AppState, bot_id: str) -> bool {
+    for id in s.bot_hist_cache_ids {
+        if id == bot_id { return true }
+    }
+    false
+}
+
+pub fn cached_bot_messages(s: AppState, bot_id: str) -> Vec<forge_ade_blood.rakit.agent.AgentMessage> {
+    for i in 0..s.bot_hist_cache_ids.len() {
+        if s.bot_hist_cache_ids[i] == bot_id {
+            return s.bot_hist_cache_msgs[i].clone()
+        }
+    }
+    []
+}
+
+pub fn cached_bot_tasks(s: AppState, bot_id: str) -> Vec<forge_ade_blood.core.session_loader.DiskSessionSummary> {
+    for i in 0..s.bot_task_cache_ids.len() {
+        if s.bot_task_cache_ids[i] == bot_id {
+            return s.bot_task_cache_items[i].clone()
+        }
+    }
+    []
+}
+
+pub fn store_bot_history_cache(
+    mut s: AppState,
+    bot_id: str,
+    msgs: Vec<forge_ade_blood.rakit.agent.AgentMessage>,
+    tasks: Vec<forge_ade_blood.core.session_loader.DiskSessionSummary>,
+) {
+    let found_h = false
+    for i in 0..s.bot_hist_cache_ids.len() {
+        if s.bot_hist_cache_ids[i] == bot_id {
+            s.bot_hist_cache_msgs[i] = msgs.clone()
+            found_h = true
+            break
+        }
+    }
+    if !found_h {
+        s.bot_hist_cache_ids.push(bot_id.clone())
+        s.bot_hist_cache_msgs.push(msgs.clone())
+    }
+    let found_t = false
+    for i in 0..s.bot_task_cache_ids.len() {
+        if s.bot_task_cache_ids[i] == bot_id {
+            s.bot_task_cache_items[i] = tasks.clone()
+            found_t = true
+            break
+        }
+    }
+    if !found_t {
+        s.bot_task_cache_ids.push(bot_id.clone())
+        s.bot_task_cache_items.push(tasks.clone())
+    }
+}
+
+pub fn apply_cached_bot_history(mut s: AppState, bot_id: str) {
+    if s.eng.bots.find_bot(bot_id) is .Some(b) {
+        s.bot_inspector_tasks = cached_bot_tasks(s, bot_id)
+        s.bot_tasks_loaded_for = bot_id.clone()
+        let msgs = cached_bot_messages(s, bot_id)
+        if msgs.is_empty() { return }
+        let found_idx: Option<u64> = .None
+        for i in 0..s.bot_sessions.len() {
+            if s.bot_sessions[i].id == b.home_session_id || s.bot_sessions[i].name == b.name {
+                found_idx = .Some(i)
+                break
+            }
+        }
+        if found_idx is .Some(idx) {
+            s.bot_sessions[idx].messages = msgs
+        } else {
+            let ws = if !b.workspace_path.is_empty() { b.workspace_path.clone() } else { s.eng.workspace_root.clone() }
+            s.bot_sessions.push(forge_ade_blood.rakit.agent.Session {
+                id: b.home_session_id.clone(),
+                name: b.name.clone(),
+                role: .Orchestrator,
+                folder: ws,
+                model: "",
+                system_prompt: b.system_prompt.clone(),
+                messages: msgs,
+                todos: [],
+            })
+        }
+    }
+}
+
+pub fn disk_session_bot_id(s: AppState, session_id: str) -> str {
+    for ds in s.eng.project_sessions {
+        if ds.id == session_id { return ds.bot_id.clone() }
+    }
+    for ds in s.eng.all_sessions {
+        if ds.id == session_id { return ds.bot_id.clone() }
+    }
+    if s.eng.rakit.agents.get_session(session_id) is .Some(sess) {
+        return sess.bot_id.clone()
+    }
+    ""
+}
+
+pub fn session_is_bot_owned(s: AppState, session_id: str) -> bool {
+    s.eng.bots.owns_session(session_id, disk_session_bot_id(s, session_id))
+}
+
+pub fn last_agent_session_id(s: AppState) -> str {
+    let found = ""
+    for sess in s.eng.rakit.agents.sessions {
+        if s.eng.bots.owns_session(sess.id, sess.bot_id) { continue }
+        found = sess.id.clone()
+    }
+    found
+}
+
+pub fn ensure_agent_active_session(mut s: AppState) {
+    if s.active_session_id.is_empty() || session_is_bot_owned(s, s.active_session_id) {
+        s.active_session_id = last_agent_session_id(s)
+    }
+}
+
+pub fn route_bot_session(mut s: AppState, session_id: str, bot_id: str) -> bool {
+    if !s.eng.bots.owns_session(session_id, bot_id) {
+        return false
+    }
+    if !bot_id.is_empty() && s.eng.bots.find_bot(bot_id) is .Some(b) {
+        s.active_bot_id = b.id.clone()
+    } else if s.eng.bots.find_by_home_session_id(session_id) is .Some(b) {
+        s.active_bot_id = b.id.clone()
+    }
+    s.mode = .Bots
+    s.pending = .LoadBotHistory { bot_id: s.active_bot_id.clone() }
+    true
+}
+
+pub fn add_open_editor_tab(mut tabs: Vec<str>, rel_path: str) {
+    for t in tabs {
+        if t == rel_path { return }
+    }
+    tabs.push(rel_path.clone())
+}
+
+/// Convert decoded RGBA preview buffer into smooth Gouraud-shaded GPU triangles
+/// sized to `box_w x box_h` (sampled down to max 36x24 grid = <= 1728 tris).
+pub fn build_image_tris(img: forge_ade_blood.core.studio.DecodedImage, box_w: f32, box_h: f32) -> Vec<ui.engine.TriInst> {
+    let out: Vec<ui.engine.TriInst> = []
+    if img.w == 0 || img.h == 0 || img.rgba.len() < img.w * img.h * 4 {
+        return out
+    }
+    let gw: u64 = if img.w < 64 { img.w } else { 64 }
+    let gh: u64 = if img.h < 36 { img.h } else { 36 }
+    let cell_w = box_w / gw.to_f32()
+    let cell_h = box_h / gh.to_f32()
+    for gy in 0..gh {
+        for gx in 0..gw {
+            let sx = (gx * img.w) / gw
+            let sy = (gy * img.h) / gh
+            let p = (sy * img.w + sx) * 4
+            let r = img.rgba[p]
+            let g = img.rgba[p + 1]
+            let b = img.rgba[p + 2]
+            let hex = (r.to_u32() << 16) | (g.to_u32() << 8) | b.to_u32()
+            let col = forge_ade_blood.core.theme.rgb(hex)
+            let x0 = gx.to_f32() * cell_w
+            let y0 = gy.to_f32() * cell_h
+            let x1 = x0 + cell_w + 0.5
+            let y1 = y0 + cell_h + 0.5
+            out.push(ui.engine.tri_inst(x0, y0, x1, y0, x1, y1, col, col, col, 1.0, ui.engine.NO_CLIP, 0u32))
+            out.push(ui.engine.tri_inst(x0, y0, x1, y1, x0, y1, col, col, col, 1.0, ui.engine.NO_CLIP, 0u32))
+        }
+    }
+    out
+}
+
+/// Run-length merged GPU triangle mesh for `RasterCanvas` (alpha-aware).
+/// Contiguous horizontal identical RGBA pixels collapse to a single quad so
+/// 160x110 canvases render in a few hundred triangles instead of 35,000.
+pub fn build_raster_tris(c: forge_ade_blood.core.paint_layers.RasterCanvas, box_w: f32, box_h: f32) -> Vec<ui.engine.TriInst> {
+    let out: Vec<ui.engine.TriInst> = []
+    if c.width == 0 || c.height == 0 || c.pixels.len() < c.width * c.height * 4 {
+        return out
+    }
+    let cw = box_w / c.width.to_f32()
+    let ch = box_h / c.height.to_f32()
+    for y in 0..c.height {
+        let x: u64 = 0
+        while x < c.width {
+            let idx = (y * c.width + x) * 4
+            let a = c.pixels[idx + 3]
+            if a == 0u8 {
+                x += 1
+                continue
+            }
+            let r = c.pixels[idx]
+            let g = c.pixels[idx + 1]
+            let b = c.pixels[idx + 2]
+            let x_end = x + 1
+            while x_end < c.width {
+                let nidx = (y * c.width + x_end) * 4
+                if c.pixels[nidx] == r && c.pixels[nidx + 1] == g && c.pixels[nidx + 2] == b && c.pixels[nidx + 3] == a {
+                    x_end += 1
+                } else {
+                    break
+                }
+            }
+            let hex = (r.to_u32() << 16) | (g.to_u32() << 8) | b.to_u32()
+            let af = a.to_f32() / 255.0
+            let col = forge_ade_blood.core.theme.rgbaf(hex, af)
+            let x0 = x.to_f32() * cw
+            let y0 = y.to_f32() * ch
+            let x1 = x_end.to_f32() * cw + 0.15
+            let y1 = y0 + ch + 0.15
+            out.push(ui.engine.tri_inst(x0, y0, x1, y0, x1, y1, col, col, col, 1.0, ui.engine.NO_CLIP, 0u32))
+            out.push(ui.engine.tri_inst(x0, y0, x1, y1, x0, y1, col, col, col, 1.0, ui.engine.NO_CLIP, 0u32))
+            x = x_end
+        }
+    }
+    out
+}
+
+pub fn push_paint_undo(mut s: AppState) {
+    if s.paint_undo_stack.len() >= 16 {
+        let trimmed: Vec<Vec<u8>> = []
+        for i in 1..s.paint_undo_stack.len() {
+            trimmed.push(s.paint_undo_stack[i].clone())
+        }
+        s.paint_undo_stack = trimmed
+    }
+    s.paint_undo_stack.push(s.paint_raster.pixels.clone())
+    s.paint_redo_stack.clear()
+}
+
+pub fn toggle_string_in_vec(mut list: Vec<str>, item: str) {
+    let found = false
+    let next: Vec<str> = []
+    for x in list {
+        if x == item {
+            found = true
+        } else {
+            next.push(x.clone())
+        }
+    }
+    if !found {
+        next.push(item.clone())
+    }
+    list = next
+}
+
+/// Handle local slash commands inside Agent chat without calling an external LLM.
+pub fn try_slash_command(mut s: AppState, prompt: str) -> bool {
+    let tr = prompt.trim()
+    if !tr.starts_with("/") {
+        return false
+    }
+    let sid = s.active_session_id.clone()
+    let reply = ""
+    if tr == "/help" {
+        reply = "### Slash Commands\n- `/status` — Show workspace, git, provider, and ACP summary\n- `/acp` — List installed ACP CLI drivers (`agy`, `opencode`, etc.)\n- `/skills` — List discovered skills\n- `/memory` — Show persistent memory entries\n- `/tools` — List registered RakitKode tools\n- `/cost` — Show session token usage and estimated cost\n- `/model <name>` — Switch active session model\n- `/mode <plan|build|edit|yolo|auto>` — Switch permission mode\n- `/compact` — Compact older messages in the active session\n- `/undo` — Restore the last file checkpoint captured by `write`/`edit`\n- `/clear` — Clear messages in the active session"
+    } else if tr == "/status" {
+        reply = "### Workspace Status\n- **Root:** `${s.eng.workspace_root}`\n- **Branch:** `${s.eng.git_status.branch}` (${s.eng.git_status.files.len()} changes)\n- **Files indexed:** ${s.eng.workspace.files.len()}\n- **Active driver:** `${s.active_driver}`\n- **Active model:** `${s.eng.rakit.llm.active_model()}`\n- **ACP CLIs:** ${s.eng.rakit.acp.installed_count()} installed\n- **Checkpoints:** ${s.eng.rakit.checkpoint_turn}"
+    } else if tr == "/acp" {
+        let lines = "### ACP CLI Drivers\n"
+        for p in s.eng.rakit.acp.profiles {
+            let st = if p.installed { "installed (${p.resolved_path})" } else { "missing" }
+            lines.push("- **${p.name}** (`${p.protocol}`): $st\n")
+        }
+        reply = lines
+    } else if tr == "/skills" {
+        let lines = "### Skills (${s.eng.rakit.skills.list().len()})\n"
+        let sks = s.eng.rakit.skills.list()
+        let cap = if sks.len() > 20 { 20 } else { sks.len() }
+        for i in 0..cap {
+            lines.push("- `${sks[i].name}` (${sks[i].scope})\n")
+        }
+        reply = lines
+    } else if tr == "/memory" {
+        let mem = s.eng.rakit.memory.format_prompt(3000)
+        reply = if mem.is_empty() { "No persistent memory entries yet." } else { "### Persistent Memory\n$mem" }
+    } else if tr == "/tools" {
+        let defs = s.eng.rakit.tools.definitions()
+        let lines = "### Registered Tools (${defs.len()})\n"
+        for d in defs {
+            lines.push("- `${d.name}` (${d.category}) — ${d.description}\n")
+        }
+        reply = lines
+    } else if tr == "/cost" {
+        if s.eng.rakit.agents.get_session_index(sid) is .Some(idx) {
+            let ss = s.eng.rakit.agents.sessions[idx]
+            let est_s = forge_ade_blood.core.usage.format_usd(ss.estimated_cost_usd)
+            reply = "### Session Usage\n- **Prompt tokens:** ${ss.prompt_tokens}\n- **Completion tokens:** ${ss.completion_tokens}\n- **Estimated cost:** ${est_s}"
+        } else {
+            reply = "No active session."
+        }
+    } else if tr == "/undo" || tr == "/rewind" {
+        s.pending = .UndoCheckpoint
+        return true
+    } else if tr == "/compact" {
+        if s.eng.rakit.agents.get_session_index(sid) is .Some(idx) {
+            let n = s.eng.rakit.agents.sessions[idx].messages.len()
+            if n > 4 {
+                let sum_buf = "### Compacted Summary (${n - 4} earlier messages)\n"
+                for i in 0..(n - 4) {
+                    let msg = s.eng.rakit.agents.sessions[idx].messages[i]
+                    let snip = forge_ade_blood.core.fsutil.clip_ellipsis(msg.text().replace("\n", " "), 180)
+                    if !snip.trim().is_empty() {
+                        sum_buf.push("- **${msg.role}:** ${snip}\n")
+                    }
+                }
+                let keep: Vec<forge_ade_blood.rakit.agent.AgentMessage> = []
+                keep.push(forge_ade_blood.rakit.agent.AgentMessage.assistant_text("compact-0", sum_buf))
+                for i in (n - 4)..n {
+                    keep.push(s.eng.rakit.agents.sessions[idx].messages[i].clone())
+                }
+                s.eng.rakit.agents.sessions[idx].messages = keep
+                s.status_banner = "Compacted ${n - 4} messages (summary preserved)"
+                return true
+            }
+            reply = "Session has only $n messages; nothing to compact."
+        } else {
+            reply = "No active session."
+        }
+    } else if tr == "/fork" || tr.starts_with("/fork ") {
+        let custom_t = if tr.len() > 6 { tr[6..tr.len()].trim() } else { "" }
+        if s.eng.rakit.agents.fork_session(sid, 0, custom_t) is .Some(f) {
+            s.active_session_id = f.id.clone()
+            s.eng.remember_open_tab(f.id.clone())
+            s.status_banner = "Forked session: ${f.name}"
+            return true
+        }
+        reply = "No active session to fork."
+    } else if tr == "/export" {
+        s.pending = .ExportSessionMd { session_id: sid }
+        return true
+    } else if tr == "/handoff" {
+        s.active_modal = .Handoff
+        return true
+    } else if tr == "/plan" || tr.starts_with("/plan ") {
+        s.eng.rakit.agents.set_session_mode(sid, .Plan)
+        let goal_txt = if tr.len() > 6 { tr[6..tr.len()].trim() } else { "" }
+        if !goal_txt.is_empty() {
+            s.prompt_draft = goal_txt
+            return false
+        }
+        reply = "Switched to **Plan** (read-only planning) mode."
+    } else if tr == "/goal stop" || tr == "/goal cancel" {
+        s.eng.rakit.goal.cancel()
+        s.status_banner = "Goal cancelled"
+        reply = s.eng.rakit.goal.summary()
+    } else if tr == "/goal" || tr == "/goal status" {
+        reply = s.eng.rakit.goal.summary()
+    } else if tr.starts_with("/goal ") {
+        let g = tr[6..tr.len()].trim()
+        if !g.is_empty() {
+            s.eng.rakit.goal.start(g.clone())
+            s.status_banner = "Autonomous goal active (iter 1/${s.eng.rakit.goal.max_iterations})"
+            s.prompt_draft = "GOAL (verify every requirement with tests before emitting <!-- GOAL_COMPLETE -->): ${g}"
+            return false
+        }
+        reply = "Usage: `/goal <objective>` | `/goal status` | `/goal stop`"
+    } else if tr == "/telemetry" {
+        reply = s.eng.rakit.telemetry.format_report()
+    } else if tr == "/diff" {
+        s.mode = .Git
+        s.pending = .RefreshGit
+        return true
+    } else if tr == "/usage" {
+        s.active_modal = .UsageQuota
+        return true
+    } else if tr == "/settings" {
+        s.prev_mode = s.mode
+        s.mode = .Settings
+        return true
+    } else if tr == "/provider" {
+        s.show_model_picker = true
+        return true
+    } else if tr == "/tasks" {
+        s.mode = .Agent
+        s.agent_pane = .Board
+        return true
+    } else if tr.starts_with("/model ") {
+        let mname = tr[7..tr.len()].trim()
+        if !mname.is_empty() {
+            s.eng.rakit.agents.set_session_model(sid, mname.clone())
+            reply = "Switched active session model to `${mname}`."
+        } else {
+            reply = "Usage: `/model <model-id>`"
+        }
+    } else if tr.starts_with("/mode ") {
+        let mstr = tr[6..tr.len()].trim()
+        let pm = forge_ade_blood.rakit.permission.Mode.from_str(mstr)
+        s.eng.rakit.agents.set_session_mode(sid, pm)
+        reply = "Switched permission mode to `${pm.as_str()}`."
+    } else if tr == "/clear" {
+        if s.eng.rakit.agents.get_session_index(sid) is .Some(idx) {
+            s.eng.rakit.agents.sessions[idx].messages.clear()
+        }
+        s.status_banner = "Cleared session"
+        return true
+    } else {
+        return false
+    }
+    if s.eng.rakit.agents.get_session_index(sid) is .Some(idx) {
+        s.eng.rakit.agents.sessions[idx].messages.push(forge_ade_blood.rakit.agent.AgentMessage.user_text("u-${s.eng.rakit.agents.sessions[idx].messages.len() + 1}", tr))
+        s.eng.rakit.agents.sessions[idx].messages.push(forge_ade_blood.rakit.agent.AgentMessage.assistant_text("a-${s.eng.rakit.agents.sessions[idx].messages.len() + 1}", reply))
+    }
+    true
+}
+
+pub fn precompute_hl_lines(path: str, content: str, max_lines: u64) -> Vec<Vec<forge_ade_blood.core.syntax.Span>> {
+    if content.is_empty() {
+        return []
+    }
+    let syn_lang = forge_ade_blood.core.syntax.detect_lang(path)
+    let raw_lines: Vec<str> = []
+    let li: u64 = 0
+    for line in content.lines() {
+        if li >= max_lines { break }
+        raw_lines.push(line.clone())
+        li += 1
+    }
+    forge_ade_blood.core.syntax.highlight_lines_stateful(raw_lines, syn_lang)
+}
+
+pub fn recompute_editor_hl(mut s: AppState) {
+    s.editor_hl_lines = precompute_hl_lines(s.editor_path, s.editor_draft, 4000)
+}
+
+pub fn recompute_drawer_hl(mut s: AppState) {
+    s.drawer_hl_lines = precompute_hl_lines(s.drawer_preview_path, s.drawer_preview_text, 350)
+}
+
+
+pub fn queue_pending(mut s: AppState, act: PendingAction) {
+    s.pending_queue.push(act.clone())
+}
+
+pub fn take_next_pending(mut s: AppState) -> PendingAction {
+    if !s.pending_queue.is_empty() {
+        let head = s.pending_queue[0].clone()
+        let rest: Vec<PendingAction> = []
+        for i in 1..s.pending_queue.len() {
+            rest.push(s.pending_queue[i].clone())
+        }
+        s.pending_queue = rest
+        return head
+    }
+    std.mem.replace(mut s.pending, .None)
+}
+
+
+pub fn join_remote_path(dir: str, name: str) -> str {
+    let clean = dir.trim()
+    while clean.ends_with("/") && clean.len() > 1 {
+        clean = clean[0..(clean.len() - 1)].clone()
+    }
+    if clean.is_empty() || clean == "/" { "/${name}" } else { "${clean}/${name}" }
+}
+
+pub fn remote_parent_dir(path: str) -> str {
+    let last: i64 = -1
+    let i: u64 = 0
+    while i < path.len() {
+        if path.byte(i) == 47u8 { last = i.to_i64() }
+        i += 1
+    }
+    if last <= 0 { "" } else { path[0..last.to_u64()].clone() }
+}
+
+pub fn active_ssh_profile_and_dir(s: AppState) -> Option<(forge_ade_blood.core.ssh.SshHostProfile, str)> {
+    for sp in s.ssh_profiles {
+        let prefix = "ssh://${sp.id}"
+        if s.eng.workspace_root.starts_with(prefix) {
+            let dir = s.eng.workspace_root[prefix.len()..s.eng.workspace_root.len()].clone()
+            return .Some((sp.clone(), dir))
+        }
+    }
+    .None
+}
+
+pub fn refresh_ssh_remote_files(mut s: AppState, home: str) needs { std.sys.Fs, std.sys.Process } {
+    if active_ssh_profile_and_dir(s) is .Some((sp, dir)) {
+        let entries = forge_ade_blood.core.ssh.list_remote_dir(s.eng.data_dir, home, sp, dir)
+        s.eng.workspace.files = []
+        for re in entries {
+            s.eng.workspace.files.push(forge_ade_blood.core.workspace.WorkspaceFile {
+                relative_path: re.name.clone(),
+                full_path: re.path.clone(),
+                is_dir: re.is_dir,
+                size: re.size_bytes,
+            })
+        }
+    }
+}
+
+
+pub fn refresh_mode_process_dots(mut s: AppState) needs { std.sys.Fs, std.sys.Process } {
+    let statuses = forge_ade_blood.core.process.read_all_mode_statuses(s.eng.data_dir)
+    for st in statuses {
+        match st.mode {
+            .Agent => s.mode_alive_agent = st.alive,
+            .Bots => s.mode_alive_bots = st.alive,
+            .Editor => s.mode_alive_editor = st.alive,
+            .Studio => s.mode_alive_studio = st.alive,
+        }
+    }
+}
+
+pub fn hex_nibble(n: u32) -> str {
+    let d = n & 0xFu32
+    if d == 0 { "0" } else if d == 1 { "1" } else if d == 2 { "2" } else if d == 3 { "3" }
+    else if d == 4 { "4" } else if d == 5 { "5" } else if d == 6 { "6" } else if d == 7 { "7" }
+    else if d == 8 { "8" } else if d == 9 { "9" } else if d == 10 { "A" } else if d == 11 { "B" }
+    else if d == 12 { "C" } else if d == 13 { "D" } else if d == 14 { "E" } else { "F" }
+}
+
+pub fn hex_rgb_css(hex: u32) -> str {
+    let h0 = hex_nibble((hex >> 20) & 0xFu32)
+    let h1 = hex_nibble((hex >> 16) & 0xFu32)
+    let h2 = hex_nibble((hex >> 12) & 0xFu32)
+    let h3 = hex_nibble((hex >> 8) & 0xFu32)
+    let h4 = hex_nibble((hex >> 4) & 0xFu32)
+    let h5 = hex_nibble(hex & 0xFu32)
+    "#${h0}${h1}${h2}${h3}${h4}${h5}"
+}
+
+pub fn upload_svg_atlas_entry(host: u64, mut s: AppState, key: str, markup: str, px: u64) needs { ui.WindowHost } {
+    if (try svg.render(std.bytes.of_str(markup), px, px)) is .Ok(surf) {
+        let raw = ui.WindowHost.image(host, 0u64, surf.pixels.view_of(), surf.width, surf.height)
+        let img = ui.ImageId { raw: raw.to_u32() }
+        s.icon_map.insert(key.clone(), img)
+        s.icon_keys.push(key.clone())
+        s.icon_imgs.push(img)
+    }
+}
+
+pub fn upload_tabler_theme_atlas(host: u64, mut s: AppState, _pal: forge_ade_blood.core.theme.ColorPalette) needs { ui.WindowHost, std.sys.Fs } {
+    let kt = s.kit_theme()
+    s.tabler_atlas.sync_theme(host, kt, s.eng.workspace_root, s.bundle_resource_dir)
+}
+
+pub fn resolve_ui_font_paths(
+    workspace_root: str,
+    resource_dir: str,
+    family: str,
+) -> (str, str, str, str) needs { std.sys.Env, std.sys.Fs } {
+    if family == "Inter" {
+        return (
+            resolve_asset_path(workspace_root, resource_dir, "assets/fonts/Inter-Regular.ttf"),
+            resolve_asset_path(workspace_root, resource_dir, "assets/fonts/Inter-Medium.ttf"),
+            resolve_asset_path(workspace_root, resource_dir, "assets/fonts/Inter-SemiBold.ttf"),
+            resolve_asset_path(workspace_root, resource_dir, "assets/fonts/Inter-Bold.ttf"),
+        )
+    }
+    if family == "Plus Jakarta Sans" {
+        return (
+            resolve_asset_path(workspace_root, resource_dir, "assets/fonts/PlusJakartaSans-Regular.ttf"),
+            resolve_asset_path(workspace_root, resource_dir, "assets/fonts/PlusJakartaSans-Medium.ttf"),
+            resolve_asset_path(workspace_root, resource_dir, "assets/fonts/PlusJakartaSans-SemiBold.ttf"),
+            resolve_asset_path(workspace_root, resource_dir, "assets/fonts/PlusJakartaSans-Bold.ttf"),
+        )
+    }
+    (
+        resolve_asset_path(workspace_root, resource_dir, "assets/fonts/Geist-Regular.ttf"),
+        resolve_asset_path(workspace_root, resource_dir, "assets/fonts/Geist-Medium.ttf"),
+        resolve_asset_path(workspace_root, resource_dir, "assets/fonts/Geist-SemiBold.ttf"),
+        resolve_asset_path(workspace_root, resource_dir, "assets/fonts/Geist-Bold.ttf"),
+    )
+}
+
+pub fn join_composer_draft(s: AppState) -> str {
+    if s.composer_lines.is_empty() {
+        return s.prompt_draft.clone()
+    }
+    let out = ""
+    for i in 0..s.composer_lines.len() {
+        out.push("${s.composer_lines[i]}\n")
+    }
+    out.push(s.prompt_draft)
+    out
+}
+
+pub fn load_steer_queues(data_dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    if data_dir.is_empty() { return out }
+    let p = std.path.join(data_dir, "steer_queues.json")
+    let raw = std.sys.Fs.read_text(p) catch { _ => return out }
+    let tr = raw.trim()
+    if !tr.starts_with("[") { return out }
+    let cur = std.json.Cursor.new(tr)
+    loop (i: u64 = 0) {
+        let el = cur.index(i) catch { _ => break }
+        let s = el.as_str() catch { _ => "" }
+        if !s.trim().is_empty() { out.push(s) }
+        continue(i + 1)
+    }
+    out
+}
+
+pub fn save_steer_queues(data_dir: str, queue: [str]) needs { std.sys.Fs } {
+    if data_dir.is_empty() { return }
+    let p = std.path.join(data_dir, "steer_queues.json")
+    let body = "["
+    for i in 0..queue.len() {
+        if i > 0 { body.push(",") }
+        body.push(std.json.encode<str>(queue[i]))
+    }
+    body.push("]")
+    std.sys.Fs.write(p, std.bytes.of_str(body)) catch { _ => {} }
+}
+
+pub fn load_keybindings(data_dir: str) -> Map<str, str> needs { std.sys.Fs } {
+    let out: Map<str, str> = Map.new()
+    if data_dir.is_empty() { return out }
+    let p = std.path.join(data_dir, "blood-keybindings.json")
+    let raw = std.sys.Fs.read_text(p) catch { _ => return out }
+    let tr = raw.trim()
+    if !tr.starts_with("[") { return out }
+    let cur = std.json.Cursor.new(tr)
+    loop (i: u64 = 0) {
+        let el = cur.index(i) catch { _ => break }
+        let k = el.str_or("action", "") catch { _ => "" }
+        let v = el.str_or("binding", "") catch { _ => "" }
+        if !k.is_empty() && !v.is_empty() { out.insert(k, v) }
+        continue(i + 1)
+    }
+    out
+}
+
+pub fn save_keybindings(data_dir: str, kb: Map<str, str>) needs { std.sys.Fs } {
+    if data_dir.is_empty() { return }
+    let p = std.path.join(data_dir, "blood-keybindings.json")
+    let body = "["
+    let first = true
+    for entry in kb.entries() {
+        let (k, v) = entry
+        if !first { body.push(",") }
+        first = false
+        body.push("{\"action\":${std.json.encode<str>(k)},\"binding\":${std.json.encode<str>(v)}}")
+    }
+    body.push("]")
+    std.sys.Fs.write(p, std.bytes.of_str(body)) catch { _ => {} }
+}
+
+pub fn load_project_order(data_dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    if data_dir.is_empty() { return out }
+    let p = std.path.join(data_dir, "blood-project-order.json")
+    let raw = std.sys.Fs.read_text(p) catch { _ => return out }
+    let tr = raw.trim()
+    if !tr.starts_with("[") { return out }
+    let cur = std.json.Cursor.new(tr)
+    loop (i: u64 = 0) {
+        let el = cur.index(i) catch { _ => break }
+        let s = el.as_str() catch { _ => "" }
+        if !s.trim().is_empty() { out.push(s) }
+        continue(i + 1)
+    }
+    out
+}
+
+pub fn save_project_order(data_dir: str, order: [str]) needs { std.sys.Fs } {
+    if data_dir.is_empty() { return }
+    let p = std.path.join(data_dir, "blood-project-order.json")
+    let body = "["
+    for i in 0..order.len() {
+        if i > 0 { body.push(",") }
+        body.push(std.json.encode<str>(order[i]))
+    }
+    body.push("]")
+    std.sys.Fs.write(p, std.bytes.of_str(body)) catch { _ => {} }
+}
+
+pub fn load_msg_feedback(data_dir: str) -> Map<str, i8> needs { std.sys.Fs } {
+    let out: Map<str, i8> = Map.new()
+    if data_dir.is_empty() { return out }
+    let p = std.path.join(data_dir, "msg_feedback.json")
+    let raw = std.sys.Fs.read_text(p) catch { _ => return out }
+    let tr = raw.trim()
+    if !tr.starts_with("[") { return out }
+    let cur = std.json.Cursor.new(tr)
+    loop (i: u64 = 0) {
+        let el = cur.index(i) catch { _ => break }
+        let id = el.str_or("id", "") catch { _ => "" }
+        let v = el.i64_or("vote", 0) catch { _ => 0 }
+        if !id.is_empty() && v != 0 {
+            out.insert(id, if v > 0 { 1i8 } else { -1i8 })
+        }
+        continue(i + 1)
+    }
+    out
+}
+
+pub fn save_msg_feedback(data_dir: str, fb: Map<str, i8>) needs { std.sys.Fs } {
+    if data_dir.is_empty() { return }
+    let p = std.path.join(data_dir, "msg_feedback.json")
+    let body = "["
+    let first = true
+    for entry in fb.entries() {
+        let (k, v) = entry
+        if v == 0i8 { continue }
+        if !first { body.push(",") }
+        first = false
+        let iv: i64 = if v > 0i8 { 1 } else { -1 }
+        body.push("{\"id\":${std.json.encode<str>(k)},\"vote\":${iv}}")
+    }
+    body.push("]")
+    std.sys.Fs.write(p, std.bytes.of_str(body)) catch { _ => {} }
+}
+
